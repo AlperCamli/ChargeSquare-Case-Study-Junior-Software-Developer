@@ -1,0 +1,105 @@
+package com.chargesquare.station;
+
+import com.chargesquare.station.common.ErrorResponse;
+import com.chargesquare.station.connector.ConnectorResponse;
+import com.chargesquare.station.connector.ConnectorStatus;
+import com.chargesquare.station.connector.ConnectorStatusResponse;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * Drives the full HTTP API against real Postgres (Testcontainers) with the
+ * Flyway schema and canonical seed applied.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@Testcontainers
+class StationApiIntegrationTest {
+
+	@Container
+	@ServiceConnection
+	static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+	@Autowired
+	private TestRestTemplate restTemplate;
+
+	@Test
+	void getConnector_returnsSeededConnectorWithTariffSnapshotFields() {
+		ResponseEntity<ConnectorResponse> response =
+				restTemplate.getForEntity("/connectors/10", ConnectorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		ConnectorResponse body = response.getBody();
+		assertThat(body).isNotNull();
+		assertThat(body.connectorId()).isEqualTo(10L);
+		assertThat(body.stationId()).isEqualTo(1L);
+		assertThat(body.type()).isEqualTo("CCS2-DC");
+		assertThat(body.powerKw()).isEqualByComparingTo("60");
+		assertThat(body.status()).isEqualTo(ConnectorStatus.AVAILABLE);
+		assertThat(body.tariff().tariffId()).isEqualTo(5L);
+		assertThat(body.tariff().pricePerKwh()).isEqualByComparingTo("8.50");
+		assertThat(body.tariff().startFee()).isEqualByComparingTo("2.00");
+		assertThat(body.tariff().currency()).isEqualTo("TRY");
+	}
+
+	@Test
+	void getUnknownConnector_returnsConnectorNotFound() {
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.getForEntity("/connectors/999", ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("CONNECTOR_NOT_FOUND");
+	}
+
+	@Test
+	void occupyRelease_lifecycleGuardsAndIdempotentRelease() {
+		ResponseEntity<ConnectorStatusResponse> occupied =
+				restTemplate.postForEntity("/connectors/10/occupy", null, ConnectorStatusResponse.class);
+		assertThat(occupied.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(occupied.getBody()).isNotNull();
+		assertThat(occupied.getBody().status()).isEqualTo(ConnectorStatus.OCCUPIED);
+
+		ResponseEntity<ErrorResponse> conflict =
+				restTemplate.postForEntity("/connectors/10/occupy", null, ErrorResponse.class);
+		assertThat(conflict.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(conflict.getBody()).isNotNull();
+		assertThat(conflict.getBody().error()).isEqualTo("CONNECTOR_OCCUPIED");
+
+		ResponseEntity<ConnectorStatusResponse> released =
+				restTemplate.postForEntity("/connectors/10/release", null, ConnectorStatusResponse.class);
+		assertThat(released.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(released.getBody()).isNotNull();
+		assertThat(released.getBody().status()).isEqualTo(ConnectorStatus.AVAILABLE);
+
+		// releasing an already-AVAILABLE connector is idempotent
+		ResponseEntity<ConnectorStatusResponse> releasedAgain =
+				restTemplate.postForEntity("/connectors/10/release", null, ConnectorStatusResponse.class);
+		assertThat(releasedAgain.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(releasedAgain.getBody()).isNotNull();
+		assertThat(releasedAgain.getBody().status()).isEqualTo(ConnectorStatus.AVAILABLE);
+	}
+
+	@Test
+	void getStationConnectors_returnsSeededConnectorsAndStationNotFound() {
+		ResponseEntity<ConnectorResponse[]> response =
+				restTemplate.getForEntity("/stations/1/connectors", ConnectorResponse[].class);
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(response.getBody()).hasSize(2);
+
+		ResponseEntity<ErrorResponse> unknown =
+				restTemplate.getForEntity("/stations/999/connectors", ErrorResponse.class);
+		assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(unknown.getBody()).isNotNull();
+		assertThat(unknown.getBody().error()).isEqualTo("STATION_NOT_FOUND");
+	}
+}
