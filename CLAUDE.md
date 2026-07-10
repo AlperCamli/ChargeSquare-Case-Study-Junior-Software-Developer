@@ -32,7 +32,7 @@ Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway 
 
 ## API error contract (identical in both services)
 { "error": "<CODE>", "message": "<human readable>" }
-Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, USER_NOT_FOUND, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR (500 catch-all for unexpected errors only, no stack traces in the body), NOT_FOUND (unknown URL path), METHOD_NOT_ALLOWED (405, wrong HTTP method on a known path). Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
+Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, USER_NOT_FOUND, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR (500 catch-all for unexpected errors only, no stack traces in the body), NOT_FOUND (unknown URL path), METHOD_NOT_ALLOWED (405, wrong HTTP method on a known path), UNAUTHORIZED (401, missing/invalid/expired token — also what garbage tokens get, never a 500), FORBIDDEN (403, authenticated but lacking the required role), INVALID_CREDENTIALS (401, login with unknown user or wrong password — same message for both, no user enumeration). Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
 
 ## Canonical seed data (keep consistent across seeds, tests, README)
 - Station 1 "Kadıköy Hub".
@@ -61,11 +61,11 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 5. Full test suite + validation sweep + restart-persistence check
 - [x] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
 - [x] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
-- [ ] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
+- [x] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
 - [ ] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
 - [ ] 10. SECURITY.md + auth env wiring in compose/k8s + README update
 - [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI (~~k8s probes~~ — done in step 6 with the manifests)
 - [ ] 12. Final audit against the case study's acceptance checklist, clean-clone test, "time spent / what I'd do next" note
 
 ## Stage 2 decisions (for later sessions)
-Auth module lives inside session-service (it owns users). JWT HS256 with shared secret from env (trade-off vs RS256 noted in SECURITY.md). Role travels in the token claim. Panel keeps the token in memory only (XSS-safer; page refresh logs out — accepted and documented). Roles: VIEWER (read-only), ADMIN (+ start/stop sessions, top up wallet). Internal occupy/release additionally requires ADMIN (service-to-service).
+Auth module lives inside session-service (it owns users). JWT HS256 with shared secret from env (trade-off vs RS256 noted in SECURITY.md). Role travels in the token claim. Panel keeps the token in memory only (XSS-safer; page refresh logs out — accepted and documented). Roles: VIEWER (read-only), ADMIN (+ start/stop sessions, top up wallet). Internal occupy/release additionally requires ADMIN (service-to-service). The internal path forwards the caller's bearer token (RestClient interceptor copying the Authorization header from the current request); an internal action outside a request context would need a minted service token — SECURITY.md trade-off. Panel users live in session.panel_users (separate from drivers in session.users); demo seeds admin/admin123 and viewer/viewer123 with committed BCrypt hashes.
