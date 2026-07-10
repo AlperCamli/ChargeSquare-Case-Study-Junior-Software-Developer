@@ -6,6 +6,8 @@ import com.chargesquare.session.session.SessionRepository;
 import com.chargesquare.session.session.SessionResponse;
 import com.chargesquare.session.session.SessionStatus;
 import com.chargesquare.session.session.StartSessionRequest;
+import com.chargesquare.session.session.StopSessionRequest;
+import com.chargesquare.session.wallet.WalletRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,11 +24,13 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.math.BigDecimal;
 import java.net.SocketTimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,14 +41,14 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /**
- * Drives POST /sessions against real Postgres (Testcontainers). Station-service
- * HTTP calls go through the real RestClient but are answered by a
- * MockRestServiceServer bound to the client's builder, so error translation
- * (404/409/transport failure) is exercised for real.
+ * Drives the session lifecycle (start and stop) against real Postgres
+ * (Testcontainers). Station-service HTTP calls go through the real RestClient
+ * but are answered by a MockRestServiceServer bound to the client's builder,
+ * so error translation (404/409/transport failure) is exercised for real.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
-class SessionStartIntegrationTest {
+class SessionLifecycleIntegrationTest {
 
 	@Container
 	@ServiceConnection
@@ -61,6 +65,7 @@ class SessionStartIntegrationTest {
 
 	private static final String CONNECTOR_10_URL = "http://localhost:8081/connectors/10";
 	private static final String OCCUPY_10_URL = "http://localhost:8081/connectors/10/occupy";
+	private static final String RELEASE_10_URL = "http://localhost:8081/connectors/10/release";
 	private static final String CONNECTOR_999_URL = "http://localhost:8081/connectors/999";
 
 	private static final String CONNECTOR_10_AVAILABLE_JSON = """
@@ -76,6 +81,12 @@ class SessionStartIntegrationTest {
 	private SessionRepository sessionRepository;
 
 	@Autowired
+	private WalletRepository walletRepository;
+
+	@Autowired
+	private JdbcTemplate jdbcTemplate;
+
+	@Autowired
 	private MockServerRestClientCustomizer stationCustomizer;
 
 	private MockRestServiceServer stationServer;
@@ -83,6 +94,11 @@ class SessionStartIntegrationTest {
 	@BeforeEach
 	void setUp() {
 		stationServer = stationCustomizer.getServer();
+		// Make each test independent of execution order: wipe sessions and restore
+		// the seeded wallet balance. The identity sequence keeps advancing, so
+		// tests use the returned session id instead of assuming the canonical 100.
+		jdbcTemplate.update("DELETE FROM session.sessions");
+		jdbcTemplate.update("UPDATE session.wallets SET balance = 500.00 WHERE user_id = 7");
 	}
 
 	@AfterEach
@@ -90,6 +106,8 @@ class SessionStartIntegrationTest {
 		stationServer.verify();
 		stationServer.reset();
 	}
+
+	// --- start flow ---
 
 	@Test
 	void startSession_persistsActiveSessionWithTariffSnapshot() {
@@ -104,7 +122,7 @@ class SessionStartIntegrationTest {
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
 		SessionResponse body = response.getBody();
 		assertThat(body).isNotNull();
-		assertThat(body.sessionId()).isEqualTo(100L);
+		assertThat(body.sessionId()).isNotNull();
 		assertThat(body.userId()).isEqualTo(7L);
 		assertThat(body.connectorId()).isEqualTo(10L);
 		assertThat(body.status()).isEqualTo(SessionStatus.ACTIVE);
@@ -113,7 +131,7 @@ class SessionStartIntegrationTest {
 		assertThat(body.tariffSnapshot().startFee()).isEqualByComparingTo("2.00");
 		assertThat(body.tariffSnapshot().currency()).isEqualTo("TRY");
 
-		Session saved = sessionRepository.findById(100L).orElseThrow();
+		Session saved = sessionRepository.findById(body.sessionId()).orElseThrow();
 		assertThat(saved.getStatus()).isEqualTo(SessionStatus.ACTIVE);
 		assertThat(saved.getStartedAt()).isNotNull();
 		assertThat(saved.getEndedAt()).isNull();
@@ -159,11 +177,9 @@ class SessionStartIntegrationTest {
 	@Test
 	void startSession_missingUserId_validationErrorAndNoStationCall() {
 		long sessionsBefore = sessionRepository.count();
-		HttpHeaders headers = new HttpHeaders();
-		headers.setContentType(MediaType.APPLICATION_JSON);
 
-		ResponseEntity<ErrorResponse> response = restTemplate.postForEntity("/sessions",
-				new HttpEntity<>("{\"connectorId\":10}", headers), ErrorResponse.class);
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.postForEntity("/sessions", jsonEntity("{\"connectorId\":10}"), ErrorResponse.class);
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 		assertThat(response.getBody()).isNotNull();
@@ -187,5 +203,144 @@ class SessionStartIntegrationTest {
 		assertThat(response.getBody().error()).isEqualTo("DEPENDENCY_UNAVAILABLE");
 		assertThat(response.getBody().message()).isEqualTo("Station Service is unreachable");
 		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
+	}
+
+	// --- stop flow ---
+
+	@Test
+	void stopSession_fullLifecycle_chargesWalletReleasesConnector_secondStopConflicts() {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		ResponseEntity<SessionResponse> response = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop", new StopSessionRequest(new BigDecimal("12.5")),
+				SessionResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		SessionResponse body = response.getBody();
+		assertThat(body).isNotNull();
+		assertThat(body.sessionId()).isEqualTo(sessionId);
+		assertThat(body.status()).isEqualTo(SessionStatus.COMPLETED);
+		assertThat(body.startedAt()).isNotNull();
+		assertThat(body.endedAt()).isNotNull();
+		assertThat(body.energyKwh()).isEqualByComparingTo("12.5");
+		assertThat(body.cost()).isEqualByComparingTo("108.25");
+		assertThat(body.currency()).isEqualTo("TRY");
+		assertThat(body.walletBalanceAfter()).isEqualByComparingTo("391.75");
+
+		Session completed = sessionRepository.findById(sessionId).orElseThrow();
+		assertThat(completed.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+		assertThat(completed.getEndedAt()).isNotNull();
+		assertThat(completed.getEnergyKwh()).isEqualByComparingTo("12.5");
+		assertThat(completed.getCost()).isEqualByComparingTo("108.25");
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+		// tearDown's stationServer.verify() proves release WAS called exactly once
+
+		// stop the same session again: 409 and no double charge
+		ResponseEntity<ErrorResponse> secondStop = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop", new StopSessionRequest(new BigDecimal("12.5")),
+				ErrorResponse.class);
+
+		assertThat(secondStop.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(secondStop.getBody()).isNotNull();
+		assertThat(secondStop.getBody().error()).isEqualTo("SESSION_NOT_ACTIVE");
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+	}
+
+	@Test
+	void stopSession_unknownSession_notFound() {
+		ResponseEntity<ErrorResponse> response = restTemplate.postForEntity(
+				"/sessions/999/stop", new StopSessionRequest(new BigDecimal("12.5")), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("SESSION_NOT_FOUND");
+	}
+
+	@Test
+	void stopSession_invalidEnergy_validationErrorAndNoStateChange() {
+		expectStartCallsOnConnector10();
+		long sessionId = postStartSession();
+
+		ResponseEntity<ErrorResponse> negative = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop", jsonEntity("{\"energyKwh\":-1}"), ErrorResponse.class);
+		ResponseEntity<ErrorResponse> missing = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop", jsonEntity("{}"), ErrorResponse.class);
+
+		assertThat(negative.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(negative.getBody()).isNotNull();
+		assertThat(negative.getBody().error()).isEqualTo("VALIDATION_ERROR");
+		assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(missing.getBody()).isNotNull();
+		assertThat(missing.getBody().error()).isEqualTo("VALIDATION_ERROR");
+
+		Session session = sessionRepository.findById(sessionId).orElseThrow();
+		assertThat(session.getStatus()).isEqualTo(SessionStatus.ACTIVE);
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("500.00");
+	}
+
+	// Documented policy: energy is already delivered, so the balance may go negative.
+	@Test
+	void stopSession_costExceedsBalance_balanceGoesNegative() {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		// 100 × 8.50 + 2.00 = 852.00 > seeded 500.00
+		ResponseEntity<SessionResponse> response = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop", new StopSessionRequest(new BigDecimal("100")),
+				SessionResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().cost()).isEqualByComparingTo("852.00");
+		assertThat(response.getBody().walletBalanceAfter()).isEqualByComparingTo("-352.00");
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("-352.00");
+	}
+
+	// Documented trade-off: a failed release never fails the stop — billing and
+	// session state stay correct; the stuck-OCCUPIED connector is the DESIGN.md scenario.
+	@Test
+	void stopSession_releaseFailure_stopStillSucceeds() {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withException(new SocketTimeoutException("simulated release failure")));
+		long sessionId = postStartSession();
+
+		ResponseEntity<SessionResponse> response = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop", new StopSessionRequest(new BigDecimal("12.5")),
+				SessionResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().walletBalanceAfter()).isEqualByComparingTo("391.75");
+		assertThat(sessionRepository.findById(sessionId).orElseThrow().getStatus())
+				.isEqualTo(SessionStatus.COMPLETED);
+	}
+
+	// MockRestServiceServer forbids adding expectations once a request was made,
+	// so stubbing (expectStart…) and the actual start call are separate steps:
+	// tests declare ALL station expectations first, then fire requests.
+	private void expectStartCallsOnConnector10() {
+		stationServer.expect(requestTo(CONNECTOR_10_URL)).andExpect(method(HttpMethod.GET))
+				.andRespond(withSuccess(CONNECTOR_10_AVAILABLE_JSON, MediaType.APPLICATION_JSON));
+		stationServer.expect(requestTo(OCCUPY_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"OCCUPIED\"}", MediaType.APPLICATION_JSON));
+	}
+
+	private long postStartSession() {
+		ResponseEntity<SessionResponse> response =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 10L), SessionResponse.class);
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+		return response.getBody().sessionId();
+	}
+
+	private HttpEntity<String> jsonEntity(String body) {
+		HttpHeaders headers = new HttpHeaders();
+		headers.setContentType(MediaType.APPLICATION_JSON);
+		return new HttpEntity<>(body, headers);
 	}
 }
