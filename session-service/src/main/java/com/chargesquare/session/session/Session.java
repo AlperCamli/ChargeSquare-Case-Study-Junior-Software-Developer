@@ -64,6 +64,15 @@ public class Session {
 		this.tariffCurrency = tariffCurrency;
 	}
 
+	// Records the settlement details. The race-safe ACTIVE→COMPLETED flip happens
+	// via SessionRepository.completeIfActive; this mirrors it on the entity.
+	public void complete(Instant endedAt, BigDecimal energyKwh, BigDecimal cost) {
+		this.status = SessionStatus.COMPLETED;
+		this.endedAt = endedAt;
+		this.energyKwh = energyKwh;
+		this.cost = cost;
+	}
+
 	public Long getId() {
 		return id;
 	}

@@ -1,5 +1,6 @@
 package com.chargesquare.session.session;
 
+import com.chargesquare.session.event.SessionCompletedEventLogger;
 import com.chargesquare.session.station.ConnectorOccupiedException;
 import com.chargesquare.session.station.ConnectorSnapshot;
 import com.chargesquare.session.station.ConnectorStatus;
@@ -9,8 +10,10 @@ import com.chargesquare.session.user.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
 
 @Service
 public class SessionService {
@@ -20,12 +23,17 @@ public class SessionService {
 	private final SessionRepository sessionRepository;
 	private final UserRepository userRepository;
 	private final StationClient stationClient;
+	private final SessionSettlementService settlementService;
+	private final SessionCompletedEventLogger eventLogger;
 
 	public SessionService(SessionRepository sessionRepository, UserRepository userRepository,
-			StationClient stationClient) {
+			StationClient stationClient, SessionSettlementService settlementService,
+			SessionCompletedEventLogger eventLogger) {
 		this.sessionRepository = sessionRepository;
 		this.userRepository = userRepository;
 		this.stationClient = stationClient;
+		this.settlementService = settlementService;
+		this.eventLogger = eventLogger;
 	}
 
 	public SessionResponse start(StartSessionRequest request) {
@@ -48,7 +56,7 @@ public class SessionService {
 					connector.tariff().startFee(),
 					connector.tariff().currency()));
 			log.info("session started {}", session.getId());
-			return toResponse(session);
+			return SessionResponse.of(session);
 		} catch (RuntimeException ex) {
 			// We occupied the connector just above, so releasing is best-effort
 			// compensation for the one failure we caused ourselves. Full
@@ -58,24 +66,54 @@ public class SessionService {
 		}
 	}
 
+	public SessionResponse stop(long sessionId, StopSessionRequest request) {
+		if (!sessionRepository.existsById(sessionId)) {
+			throw new SessionNotFoundException(sessionId);
+		}
+
+		SessionSettlementService.Settlement settlement =
+				settlementService.completeAndSettle(sessionId, request.energyKwh());
+		Session session = settlement.session();
+
+		// Release runs AFTER the settlement transaction commits, deliberately outside it:
+		// (1) an HTTP call inside a DB transaction would hold the connection hostage to
+		// network latency; (2) if release fails, money and session state are still correct
+		// and consistent — the connector is stuck OCCUPIED, which is exactly the documented
+		// stuck-connector scenario (DESIGN.md).
+		try {
+			stationClient.release(session.getConnectorId());
+		} catch (RuntimeException ex) {
+			log.error("failed to release connector {} after session {} completed",
+					session.getConnectorId(), sessionId, ex);
+		}
+
+		log.info("session stopped {}, charged {}", sessionId, session.getCost());
+		eventLogger.logCompleted(session);
+		return SessionResponse.receipt(session, settlement.walletBalanceAfter());
+	}
+
+	@Transactional(readOnly = true)
+	public SessionResponse getSession(long sessionId) {
+		Session session = sessionRepository.findById(sessionId)
+				.orElseThrow(() -> new SessionNotFoundException(sessionId));
+		return SessionResponse.of(session);
+	}
+
+	@Transactional(readOnly = true)
+	public List<SessionResponse> getUserSessions(long userId) {
+		if (!userRepository.existsById(userId)) {
+			throw new UserNotFoundException(userId);
+		}
+		return sessionRepository.findByUserIdOrderById(userId).stream()
+				.map(SessionResponse::of)
+				.toList();
+	}
+
 	private void releaseBestEffort(long connectorId) {
 		try {
 			stationClient.release(connectorId);
 		} catch (RuntimeException releaseFailure) {
 			log.warn("could not release connector {} after failed session persist", connectorId, releaseFailure);
 		}
-	}
-
-	private SessionResponse toResponse(Session session) {
-		return new SessionResponse(
-				session.getId(),
-				session.getUserId(),
-				session.getConnectorId(),
-				session.getStatus(),
-				session.getStartedAt(),
-				new SessionResponse.TariffSnapshotResponse(
-						session.getTariffPricePerKwh(),
-						session.getTariffStartFee(),
-						session.getTariffCurrency()));
 	}
 }

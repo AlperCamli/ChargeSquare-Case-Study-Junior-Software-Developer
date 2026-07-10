@@ -1,6 +1,21 @@
 package com.chargesquare.session.session;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
 
 public interface SessionRepository extends JpaRepository<Session, Long> {
+
+	List<Session> findByUserIdOrderById(Long userId);
+
+	// Conditional update, same pattern as station's occupy: of two concurrent
+	// stops only one finds status ACTIVE and updates, so the stop-twice guard
+	// holds under concurrent requests, not just sequential ones.
+	@Modifying
+	@Query(value = "UPDATE session.sessions SET status = 'COMPLETED' WHERE id = :id AND status = 'ACTIVE'",
+			nativeQuery = true)
+	int completeIfActive(@Param("id") long id);
 }
