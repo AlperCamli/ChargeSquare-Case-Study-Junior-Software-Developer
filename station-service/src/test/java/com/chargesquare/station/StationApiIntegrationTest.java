@@ -4,6 +4,7 @@ import com.chargesquare.station.common.ErrorResponse;
 import com.chargesquare.station.connector.ConnectorResponse;
 import com.chargesquare.station.connector.ConnectorStatus;
 import com.chargesquare.station.connector.ConnectorStatusResponse;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,9 +13,13 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -30,8 +35,22 @@ class StationApiIntegrationTest {
 	@ServiceConnection
 	static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
+	@DynamicPropertySource
+	static void jwtSecret(DynamicPropertyRegistry registry) {
+		registry.add("security.jwt.secret", () -> TestTokens.SECRET);
+	}
+
 	@Autowired
 	private TestRestTemplate restTemplate;
+
+	@BeforeEach
+	void authenticateAsAdmin() {
+		// These tests cover domain logic, not auth, so every request runs as ADMIN.
+		restTemplate.getRestTemplate().setInterceptors(List.of((request, body, execution) -> {
+			request.getHeaders().setBearerAuth(TestTokens.admin());
+			return execution.execute(request, body);
+		}));
+	}
 
 	@Test
 	void getConnector_returnsSeededConnectorWithTariffSnapshotFields() {

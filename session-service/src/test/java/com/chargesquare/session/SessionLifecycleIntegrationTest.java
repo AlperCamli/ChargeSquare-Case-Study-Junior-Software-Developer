@@ -25,6 +25,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -59,6 +61,11 @@ class SessionLifecycleIntegrationTest {
 	@Container
 	@ServiceConnection
 	static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+	@DynamicPropertySource
+	static void jwtSecret(DynamicPropertyRegistry registry) {
+		registry.add("security.jwt.secret", () -> TestTokens.SECRET);
+	}
 
 	@TestConfiguration(proxyBeanMethods = false)
 	static class StationStubConfig {
@@ -100,6 +107,11 @@ class SessionLifecycleIntegrationTest {
 	@BeforeEach
 	void setUp() {
 		stationServer = stationCustomizer.getServer();
+		// These tests cover domain logic, not auth, so every request runs as ADMIN.
+		restTemplate.getRestTemplate().setInterceptors(List.of((request, body, execution) -> {
+			request.getHeaders().setBearerAuth(TestTokens.admin());
+			return execution.execute(request, body);
+		}));
 		// Make each test independent of execution order: wipe sessions and restore
 		// the seeded wallet balance. The identity sequence keeps advancing, so
 		// tests use the returned session id instead of assuming the canonical 100.
