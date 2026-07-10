@@ -1,0 +1,17 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: session-service
+
+management:
+  endpoints:
+    web:
+      base-path: /
+      path-mapping:
+        health: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
