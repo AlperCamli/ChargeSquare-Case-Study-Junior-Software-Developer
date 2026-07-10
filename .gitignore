@@ -9,6 +9,9 @@ target/
 # OS
 .DS_Store
 
+# IDE tooling scratch output (java-upgrade assistant)
+.github/modernize/
+
 # Environment (keep .env.example)
 .env
 
