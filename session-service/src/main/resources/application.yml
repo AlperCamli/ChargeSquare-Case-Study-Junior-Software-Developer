@@ -4,6 +4,31 @@ server:
 spring:
   application:
     name: session-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargesquare}
+    username: ${DB_USER:chargesquare}
+    password: ${DB_PASSWORD:chargesquare}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: session
+  flyway:
+    enabled: true
+    schemas:
+      - session
+    create-schemas: true
+    default-schema: session
+  http:
+    client:
+      # fail fast on station-service calls — documented decision, no retries
+      connect-timeout: 2s
+      read-timeout: 2s
+
+station-service:
+  url: ${STATION_SERVICE_URL:http://localhost:8081}
 
 management:
   endpoints:
