@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chargesquare}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chargesquare}
+      POSTGRES_DB: ${POSTGRES_DB:-chargesquare}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  station-service:
+    build: ./station-service
+    ports:
+      - "${STATION_SERVICE_PORT:-8081}:8081"
+    environment:
+      SERVER_PORT: "8081"
+      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/chargesquare}
+      DB_USER: ${DB_USER:-chargesquare}
+      DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  session-service:
+    build: ./session-service
+    ports:
+      - "${SESSION_SERVICE_PORT:-8082}:8082"
+    environment:
+      SERVER_PORT: "8082"
+      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/chargesquare}
+      DB_USER: ${DB_USER:-chargesquare}
+      DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
+      STATION_SERVICE_URL: ${STATION_SERVICE_URL:-http://station-service:8081}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
