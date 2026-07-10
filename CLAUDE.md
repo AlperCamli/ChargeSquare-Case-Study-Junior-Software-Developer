@@ -32,7 +32,7 @@ Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway 
 
 ## API error contract (identical in both services)
 { "error": "<CODE>", "message": "<human readable>" }
-Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, USER_NOT_FOUND, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR (500 catch-all for unexpected errors only, no stack traces in the body), NOT_FOUND (unknown URL path). Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
+Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, USER_NOT_FOUND, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR (500 catch-all for unexpected errors only, no stack traces in the body), NOT_FOUND (unknown URL path), METHOD_NOT_ALLOWED (405, wrong HTTP method on a known path). Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
 
 ## Canonical seed data (keep consistent across seeds, tests, README)
 - Station 1 "Kadıköy Hub".
@@ -59,12 +59,12 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 3. session-service: schema+seed, POST /sessions start flow with real Station call, tariff snapshot, guards (404/409/400), fail-fast 503
 - [x] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
 - [x] 5. Full test suite + validation sweep + restart-persistence check
-- [ ] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
+- [x] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
 - [ ] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
 - [ ] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
 - [ ] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
 - [ ] 10. SECURITY.md + auth env wiring in compose/k8s + README update
-- [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI, k8s probes
+- [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI (~~k8s probes~~ — done in step 6 with the manifests)
 - [ ] 12. Final audit against the case study's acceptance checklist, clean-clone test, "time spent / what I'd do next" note
 
 ## Stage 2 decisions (for later sessions)
