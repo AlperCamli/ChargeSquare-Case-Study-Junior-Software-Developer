@@ -17,8 +17,9 @@ public class StationClient {
 
 	private final RestClient restClient;
 
-	public StationClient(RestClient.Builder builder, @Value("${station-service.url}") String baseUrl) {
-		this.restClient = builder.baseUrl(baseUrl).build();
+	public StationClient(RestClient.Builder builder, @Value("${station-service.url}") String baseUrl,
+			BearerTokenForwardingInterceptor tokenForwarding) {
+		this.restClient = builder.baseUrl(baseUrl).requestInterceptor(tokenForwarding).build();
 	}
 
 	public ConnectorSnapshot getConnector(long connectorId) {
