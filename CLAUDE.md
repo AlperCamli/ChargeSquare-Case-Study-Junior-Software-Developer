@@ -10,7 +10,7 @@ Take-home for a Junior Backend Developer role. Goal: one clean, correct slice of
 - Cross-service communication: session-service → station-service over real HTTP (RestClient). Connect + read timeout 2s. On dependency failure: fail fast, return 503 DEPENDENCY_UNAVAILABLE, change nothing. NO retries, NO fallbacks (documented decision).
 
 ## Stack (decided)
-Java 21, Spring Boot 3.4.x, Maven (wrapper committed), spring-data-jpa + Flyway migrations, PostgreSQL 16, springdoc-openapi (later step), JUnit 5. Stage 2: JWT (HS256, jjwt), React + Vite panel.
+Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway migrations, PostgreSQL 16, springdoc-openapi (later step), JUnit 5. Stage 2: JWT (HS256, jjwt), React + Vite panel.
 
 ## Domain rules (the graded core — never violate)
 - Connector status: AVAILABLE | OCCUPIED. Session status: ACTIVE | COMPLETED.
