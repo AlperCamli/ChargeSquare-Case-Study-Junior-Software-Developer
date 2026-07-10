@@ -61,6 +61,17 @@ class StationApiIntegrationTest {
 		assertThat(response.getBody().error()).isEqualTo("CONNECTOR_NOT_FOUND");
 	}
 
+	// type-mismatch mapping: a non-numeric path id is client error, not a raw 500
+	@Test
+	void getConnector_nonNumericId_validationError() {
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.getForEntity("/connectors/abc", ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("VALIDATION_ERROR");
+	}
+
 	@Test
 	void occupyRelease_lifecycleGuardsAndIdempotentRelease() {
 		ResponseEntity<ConnectorStatusResponse> occupied =
