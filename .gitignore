@@ -1,0 +1,17 @@
+# Maven
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+
+# Environment (keep .env.example)
+.env
+
+# Frontend (React panel arrives later)
+node_modules/
+dist/

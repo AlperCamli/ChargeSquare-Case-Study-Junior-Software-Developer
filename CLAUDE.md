@@ -1,0 +1,69 @@
+# ChargeSquare Case Study — Project Memory
+
+Take-home for a Junior Backend Developer role. Goal: one clean, correct slice of an EV-charging backend. Graders explicitly reward small-and-correct and PENALIZE over-engineering. When in doubt: simpler.
+
+## Architecture (decided — do not change)
+- Two services + one PostgreSQL instance.
+  - station-service (port 8081): owns stations, connectors, tariffs. Reads + internal occupy/release. Deliberately simple.
+  - session-service (port 8082): owns users, wallets, sessions; start/stop lifecycle; cost calculation; wallet settlement. The wallet is a module INSIDE session-service, behind a `WalletService` interface (a later stretch step may split it out — design for that, don't do it).
+- Single Postgres, schema-per-service: schema `station` and schema `session`. No cross-schema joins, no cross-schema foreign keys. Each service touches only its own schema. Each service's Flyway creates and owns its schema (flyway schemas + createSchemas: true). No manual DB init scripts.
+- Cross-service communication: session-service → station-service over real HTTP (RestClient). Connect + read timeout 2s. On dependency failure: fail fast, return 503 DEPENDENCY_UNAVAILABLE, change nothing. NO retries, NO fallbacks (documented decision).
+
+## Stack (decided)
+Java 21, Spring Boot 3.4.x, Maven (wrapper committed), spring-data-jpa + Flyway migrations, PostgreSQL 16, springdoc-openapi (later step), JUnit 5. Stage 2: JWT (HS256, jjwt), React + Vite panel.
+
+## Domain rules (the graded core — never violate)
+- Connector status: AVAILABLE | OCCUPIED. Session status: ACTIVE | COMPLETED.
+- Naming is `occupy`/`release` (NOT `reserve` — RESERVED is a different, out-of-scope concept).
+- Tariff is SNAPSHOTTED at session start (pricePerKwh, startFee, currency stored on the session). Stop prices from the snapshot only — never re-reads the tariff.
+- cost = energyKwh × pricePerKwh + startFee. Money is BigDecimal end to end, final cost scale 2, RoundingMode.HALF_UP. NEVER float/double for money. DB columns NUMERIC.
+- Wallet settlement on stop: debit wallet inside the SAME DB transaction as marking the session COMPLETED (atomic). Insufficient balance policy: ALLOW the balance to go negative (energy is already physically delivered; rejecting would strand the connector OCCUPIED). Documented decision.
+- Lifecycle guards (all return the standard error body):
+  - start on unknown connector → 404 CONNECTOR_NOT_FOUND, no session created
+  - start on OCCUPIED connector → 409 CONNECTOR_OCCUPIED, no session created
+  - stop non-ACTIVE / stop twice → 409 SESSION_NOT_ACTIVE, no double charge, no state change
+  - missing/invalid fields (no userId, missing or negative energyKwh) → 400 VALIDATION_ERROR
+  - connector status must always end consistent with session state
+- After a successful stop, log (log-only, no broker) one JSON domain event:
+  {"event":"SessionCompleted","sessionId":...,"userId":...,"connectorId":...,"energyKwh":...,"cost":...,"occurredAt":"..."}
+- Log key actions: session started, session stopped, cost charged, wallet debited.
+
+## API error contract (identical in both services)
+{ "error": "<CODE>", "message": "<human readable>" }
+Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE. Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
+
+## Canonical seed data (keep consistent across seeds, tests, README)
+- Station 1 "Kadıköy Hub".
+- Tariff 5: pricePerKwh 8.50, startFee 2.00, currency TRY. Tariff 6: pricePerKwh 5.75, startFee 0.00, TRY.
+- Connector 10: station 1, CCS2-DC 60kW, tariff 5, AVAILABLE. Connector 11: station 1, Type2-AC 22kW, tariff 6, AVAILABLE.
+- User 7 with wallet balance 500.00 TRY.
+- Worked example (also the canonical unit test): stop session on connector 10 with 12.5 kWh → cost 108.25 → wallet 500.00 − 108.25 = 391.75.
+
+## Config & secrets
+Everything via environment variables (12-factor): ports, DB URL/user/password, downstream service URLs, seed defaults. `.env.example` committed with placeholders; real `.env` gitignored. No secrets in code, compose, or k8s manifests.
+
+## Out of scope — NEVER build (write a DESIGN.md paragraph instead if relevant)
+Caching layers, message brokers, sagas, retry/backoff machinery, idempotency infrastructure (a simple idempotent-stop state guard is a late stretch step), service mesh, rate limiting, exactly-once delivery, OAuth/refresh tokens, real user store, HPA/ingress.
+
+## Testing philosophy
+Few, meaningful tests: the cost-calculation worked example, the start→stop lifecycle, at least one invalid case (occupied start, double stop). One good integration-style test beats many trivial ones. No coverage chasing.
+
+## Code conventions
+Constructor injection only; Java records for DTOs; small focused methods; package-by-feature (e.g. `connector`, `session`, `wallet`); explicit names over abbreviations; no dead code; conventional commits (feat:, test:, docs:, chore:, ci:).
+
+## Roadmap (update the checkbox at the END of every session)
+- [x] 1. Skeleton: repo layout, CLAUDE.md, two bootable services with /health, Postgres in compose, .env.example
+- [ ] 2. station-service: schema+seed (Flyway), GET /connectors/{id}, GET /stations/{id}/connectors, internal POST occupy/release with 409 guard, error handler, tests
+- [ ] 3. session-service: schema+seed, POST /sessions start flow with real Station call, tariff snapshot, guards (404/409/400), fail-fast 503
+- [ ] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
+- [ ] 5. Full test suite + validation sweep + restart-persistence check
+- [ ] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
+- [ ] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
+- [ ] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
+- [ ] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
+- [ ] 10. SECURITY.md + auth env wiring in compose/k8s + README update
+- [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI, k8s probes
+- [ ] 12. Final audit against the case study's acceptance checklist, clean-clone test, "time spent / what I'd do next" note
+
+## Stage 2 decisions (for later sessions)
+Auth module lives inside session-service (it owns users). JWT HS256 with shared secret from env (trade-off vs RS256 noted in SECURITY.md). Role travels in the token claim. Panel keeps the token in memory only (XSS-safer; page refresh logs out — accepted and documented). Roles: VIEWER (read-only), ADMIN (+ start/stop sessions, top up wallet). Internal occupy/release additionally requires ADMIN (service-to-service).
