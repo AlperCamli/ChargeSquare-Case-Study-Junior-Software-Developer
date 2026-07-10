@@ -1,0 +1,110 @@
+package com.chargesquare.session.session;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+@Entity
+@Table(name = "sessions")
+public class Session {
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+
+	@Column(name = "user_id")
+	private Long userId;
+
+	@Column(name = "connector_id")
+	private Long connectorId;
+
+	@Enumerated(EnumType.STRING)
+	private SessionStatus status;
+
+	@Column(name = "started_at")
+	private Instant startedAt;
+
+	@Column(name = "ended_at")
+	private Instant endedAt;
+
+	@Column(name = "energy_kwh")
+	private BigDecimal energyKwh;
+
+	private BigDecimal cost;
+
+	@Column(name = "tariff_price_per_kwh")
+	private BigDecimal tariffPricePerKwh;
+
+	@Column(name = "tariff_start_fee")
+	private BigDecimal tariffStartFee;
+
+	@Column(name = "tariff_currency")
+	private String tariffCurrency;
+
+	protected Session() {
+		// for JPA
+	}
+
+	public Session(Long userId, Long connectorId, Instant startedAt, BigDecimal tariffPricePerKwh,
+			BigDecimal tariffStartFee, String tariffCurrency) {
+		this.userId = userId;
+		this.connectorId = connectorId;
+		this.status = SessionStatus.ACTIVE;
+		this.startedAt = startedAt;
+		this.tariffPricePerKwh = tariffPricePerKwh;
+		this.tariffStartFee = tariffStartFee;
+		this.tariffCurrency = tariffCurrency;
+	}
+
+	public Long getId() {
+		return id;
+	}
+
+	public Long getUserId() {
+		return userId;
+	}
+
+	public Long getConnectorId() {
+		return connectorId;
+	}
+
+	public SessionStatus getStatus() {
+		return status;
+	}
+
+	public Instant getStartedAt() {
+		return startedAt;
+	}
+
+	public Instant getEndedAt() {
+		return endedAt;
+	}
+
+	public BigDecimal getEnergyKwh() {
+		return energyKwh;
+	}
+
+	public BigDecimal getCost() {
+		return cost;
+	}
+
+	public BigDecimal getTariffPricePerKwh() {
+		return tariffPricePerKwh;
+	}
+
+	public BigDecimal getTariffStartFee() {
+		return tariffStartFee;
+	}
+
+	public String getTariffCurrency() {
+		return tariffCurrency;
+	}
+}
