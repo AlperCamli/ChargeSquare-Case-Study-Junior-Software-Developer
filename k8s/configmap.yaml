@@ -1,0 +1,10 @@
+# Non-secret runtime config shared by both services (consumed via envFrom).
+# SERVER_PORT is not set here: each image's application.yml already defaults
+# to the right port (8081/8082).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: chargesquare-config
+data:
+  DB_URL: jdbc:postgresql://postgres:5432/chargesquare
+  STATION_SERVICE_URL: http://station-service:8081
