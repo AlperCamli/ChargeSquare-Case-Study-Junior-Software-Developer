@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -70,6 +71,17 @@ class StationApiIntegrationTest {
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 		assertThat(response.getBody()).isNotNull();
 		assertThat(response.getBody().error()).isEqualTo("VALIDATION_ERROR");
+	}
+
+	// wrong HTTP method on an existing path is 405 with the standard body, not a raw 500
+	@Test
+	void deleteConnector_methodNotAllowed() {
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.exchange("/connectors/10", HttpMethod.DELETE, null, ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("METHOD_NOT_ALLOWED");
 	}
 
 	@Test

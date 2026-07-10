@@ -408,6 +408,17 @@ class SessionLifecycleIntegrationTest {
 		assertThat(empty.getBody()).isEmpty();
 	}
 
+	// wrong HTTP method on an existing path is 405 with the standard body, not a raw 500
+	@Test
+	void deleteSession_methodNotAllowed() {
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.exchange("/sessions/1", HttpMethod.DELETE, null, ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.METHOD_NOT_ALLOWED);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("METHOD_NOT_ALLOWED");
+	}
+
 	// MockRestServiceServer forbids adding expectations once a request was made,
 	// so stubbing (expectStart…) and the actual start call are separate steps:
 	// tests declare ALL station expectations first, then fire requests.
