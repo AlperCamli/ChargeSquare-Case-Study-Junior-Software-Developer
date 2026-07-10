@@ -58,7 +58,7 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 2. station-service: schema+seed (Flyway), GET /connectors/{id}, GET /stations/{id}/connectors, internal POST occupy/release with 409 guard, error handler, tests
 - [x] 3. session-service: schema+seed, POST /sessions start flow with real Station call, tariff snapshot, guards (404/409/400), fail-fast 503
 - [x] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
-- [ ] 5. Full test suite + validation sweep + restart-persistence check
+- [x] 5. Full test suite + validation sweep + restart-persistence check
 - [ ] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
 - [ ] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
 - [ ] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
