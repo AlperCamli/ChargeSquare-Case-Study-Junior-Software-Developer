@@ -23,6 +23,10 @@ services:
       DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/chargesquare}
       DB_USER: ${DB_USER:-chargesquare}
       DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
+      # dev-only default so `up --build` works with zero setup; same value as
+      # session-service by design (shared HS256 secret)
+      JWT_SECRET: ${JWT_SECRET:-dev-only-shared-secret-change-me-32-bytes-min}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
     restart: unless-stopped
     healthcheck:
       # curl installed in the runtime image for this probe (JRE base has none)
@@ -45,6 +49,11 @@ services:
       DB_USER: ${DB_USER:-chargesquare}
       DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
       STATION_SERVICE_URL: ${STATION_SERVICE_URL:-http://station-service:8081}
+      # dev-only default so `up --build` works with zero setup; same value as
+      # station-service by design (shared HS256 secret)
+      JWT_SECRET: ${JWT_SECRET:-dev-only-shared-secret-change-me-32-bytes-min}
+      JWT_EXPIRY_MINUTES: ${JWT_EXPIRY_MINUTES:-60}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
     restart: unless-stopped
     healthcheck:
       # curl installed in the runtime image for this probe (JRE base has none)
