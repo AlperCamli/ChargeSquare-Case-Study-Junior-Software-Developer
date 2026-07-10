@@ -32,6 +32,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.net.SocketTimeoutException;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -190,6 +196,30 @@ class SessionLifecycleIntegrationTest {
 	}
 
 	@Test
+	void startSession_unknownUser_notFoundNoStationCallNoSessionRow() {
+		long sessionsBefore = sessionRepository.count();
+
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(999L, 10L), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("USER_NOT_FOUND");
+		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
+		// tearDown's stationServer.verify() proves no station call was made
+	}
+
+	@Test
+	void startSession_malformedJsonBody_validationError() {
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.postForEntity("/sessions", jsonEntity("{\"userId\":"), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("VALIDATION_ERROR");
+	}
+
+	@Test
 	void startSession_stationUnreachable_dependencyUnavailableAndNoSessionRow() {
 		long sessionsBefore = sessionRepository.count();
 		stationServer.expect(requestTo(CONNECTOR_10_URL)).andExpect(method(HttpMethod.GET))
@@ -319,6 +349,63 @@ class SessionLifecycleIntegrationTest {
 		assertThat(response.getBody().walletBalanceAfter()).isEqualByComparingTo("391.75");
 		assertThat(sessionRepository.findById(sessionId).orElseThrow().getStatus())
 				.isEqualTo(SessionStatus.COMPLETED);
+	}
+
+	// Proves the stop-twice guard under CONCURRENCY, not just sequentially: two stop
+	// requests race over real HTTP across separate DB transactions, and the conditional
+	// UPDATE (completeIfActive) guarantees exactly one winner — deterministic, not flaky.
+	@Test
+	void stopSession_concurrentDoubleStop_exactlyOneWinnerOneChargeOneRelease() throws Exception {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		CountDownLatch startGate = new CountDownLatch(1);
+		Callable<ResponseEntity<String>> stopCall = () -> {
+			startGate.await();
+			return restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+					jsonEntity("{\"energyKwh\":12.5}"), String.class);
+		};
+		List<ResponseEntity<String>> responses;
+		try {
+			Future<ResponseEntity<String>> first = executor.submit(stopCall);
+			Future<ResponseEntity<String>> second = executor.submit(stopCall);
+			startGate.countDown();
+			responses = List.of(first.get(), second.get());
+		} finally {
+			executor.shutdown();
+		}
+
+		assertThat(responses).extracting(ResponseEntity::getStatusCode)
+				.containsExactlyInAnyOrder(HttpStatus.OK, HttpStatus.CONFLICT);
+		String loserBody = responses.stream()
+				.filter(r -> r.getStatusCode() == HttpStatus.CONFLICT)
+				.findFirst().orElseThrow().getBody();
+		assertThat(loserBody).contains("SESSION_NOT_ACTIVE");
+
+		// wallet debited exactly once
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+		// exactly one release call: the single expectation above must be satisfied by now
+		stationServer.verify();
+	}
+
+	// --- reads ---
+
+	@Test
+	void getUserSessions_unknownUserNotFound_knownUserWithNoSessionsEmptyList() {
+		ResponseEntity<ErrorResponse> unknown =
+				restTemplate.getForEntity("/users/999/sessions", ErrorResponse.class);
+		assertThat(unknown.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(unknown.getBody()).isNotNull();
+		assertThat(unknown.getBody().error()).isEqualTo("USER_NOT_FOUND");
+
+		// setUp wiped all sessions, so seeded user 7 exists but has none
+		ResponseEntity<SessionResponse[]> empty =
+				restTemplate.getForEntity("/users/7/sessions", SessionResponse[].class);
+		assertThat(empty.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(empty.getBody()).isEmpty();
 	}
 
 	// MockRestServiceServer forbids adding expectations once a request was made,
