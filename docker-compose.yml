@@ -7,6 +7,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-chargesquare}
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -22,6 +23,14 @@ services:
       DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/chargesquare}
       DB_USER: ${DB_USER:-chargesquare}
       DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
+    restart: unless-stopped
+    healthcheck:
+      # curl installed in the runtime image for this probe (JRE base has none)
+      test: ["CMD", "curl", "-fsS", "http://localhost:8081/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,8 +45,18 @@ services:
       DB_USER: ${DB_USER:-chargesquare}
       DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
       STATION_SERVICE_URL: ${STATION_SERVICE_URL:-http://station-service:8081}
+    restart: unless-stopped
+    healthcheck:
+      # curl installed in the runtime image for this probe (JRE base has none)
+      test: ["CMD", "curl", "-fsS", "http://localhost:8082/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
     depends_on:
       postgres:
+        condition: service_healthy
+      station-service:
         condition: service_healthy
 
 volumes:
