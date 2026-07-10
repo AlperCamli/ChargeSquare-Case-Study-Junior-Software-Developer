@@ -25,6 +25,7 @@ Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway 
   - stop non-ACTIVE / stop twice → 409 SESSION_NOT_ACTIVE, no double charge, no state change
   - missing/invalid fields (no userId, missing or negative energyKwh) → 400 VALIDATION_ERROR
   - connector status must always end consistent with session state
+- Stop releases the connector AFTER the billing transaction commits; a failed release never fails the stop.
 - After a successful stop, log (log-only, no broker) one JSON domain event:
   {"event":"SessionCompleted","sessionId":...,"userId":...,"connectorId":...,"energyKwh":...,"cost":...,"occurredAt":"..."}
 - Log key actions: session started, session stopped, cost charged, wallet debited.
@@ -56,7 +57,7 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 1. Skeleton: repo layout, CLAUDE.md, two bootable services with /health, Postgres in compose, .env.example
 - [x] 2. station-service: schema+seed (Flyway), GET /connectors/{id}, GET /stations/{id}/connectors, internal POST occupy/release with 409 guard, error handler, tests
 - [x] 3. session-service: schema+seed, POST /sessions start flow with real Station call, tariff snapshot, guards (404/409/400), fail-fast 503
-- [ ] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
+- [x] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
 - [ ] 5. Full test suite + validation sweep + restart-persistence check
 - [ ] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
 - [ ] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
