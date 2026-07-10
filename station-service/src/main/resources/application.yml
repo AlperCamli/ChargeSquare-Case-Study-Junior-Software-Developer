@@ -4,6 +4,23 @@ server:
 spring:
   application:
     name: station-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargesquare}
+    username: ${DB_USER:chargesquare}
+    password: ${DB_PASSWORD:chargesquare}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: station
+  flyway:
+    enabled: true
+    schemas:
+      - station
+    create-schemas: true
+    default-schema: station
 
 management:
   endpoints:
