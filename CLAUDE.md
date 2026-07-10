@@ -60,7 +60,7 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
 - [x] 5. Full test suite + validation sweep + restart-persistence check
 - [x] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
-- [ ] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
+- [x] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
 - [ ] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
 - [ ] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
 - [ ] 10. SECURITY.md + auth env wiring in compose/k8s + README update
