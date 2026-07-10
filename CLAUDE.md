@@ -31,7 +31,7 @@ Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway 
 
 ## API error contract (identical in both services)
 { "error": "<CODE>", "message": "<human readable>" }
-Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR (500 catch-all for unexpected errors only, no stack traces in the body), NOT_FOUND (unknown URL path). Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
+Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, USER_NOT_FOUND, SESSION_NOT_FOUND, SESSION_NOT_ACTIVE, VALIDATION_ERROR, DEPENDENCY_UNAVAILABLE, INTERNAL_ERROR (500 catch-all for unexpected errors only, no stack traces in the body), NOT_FOUND (unknown URL path). Success codes: 201 for creates, 200 otherwise. A driver must never see a raw 500 on an expected error case.
 
 ## Canonical seed data (keep consistent across seeds, tests, README)
 - Station 1 "Kadıköy Hub".
@@ -55,7 +55,7 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 ## Roadmap (update the checkbox at the END of every session)
 - [x] 1. Skeleton: repo layout, CLAUDE.md, two bootable services with /health, Postgres in compose, .env.example
 - [x] 2. station-service: schema+seed (Flyway), GET /connectors/{id}, GET /stations/{id}/connectors, internal POST occupy/release with 409 guard, error handler, tests
-- [ ] 3. session-service: schema+seed, POST /sessions start flow with real Station call, tariff snapshot, guards (404/409/400), fail-fast 503
+- [x] 3. session-service: schema+seed, POST /sessions start flow with real Station call, tariff snapshot, guards (404/409/400), fail-fast 503
 - [ ] 4. session-service: POST /sessions/{id}/stop (guards, BigDecimal cost, transactional wallet debit, release connector), GET reads, SessionCompleted log event
 - [ ] 5. Full test suite + validation sweep + restart-persistence check
 - [ ] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
