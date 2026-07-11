@@ -2,6 +2,13 @@
 
 A take-home exercise: one correct slice of an EV-charging backend. A driver starts a charging session on a connector, stops it, the cost is calculated from a tariff snapshotted at start, and the amount is settled against a prepaid wallet — start → stop → bill → settle. The shape is two Spring Boot services plus one PostgreSQL database, runnable with a single compose command. Stage 2 adds JWT authentication with role enforcement and a small React ops panel ([details below](#stage-2--admin-panel--security)). From the stretch list, four items are implemented on top: a key-based idempotent stop (`Idempotency-Key` header), an admin wallet top-up endpoint, a cross-service end-to-end test against the real compose stack, and OpenAPI docs via springdoc. Design decisions and trade-offs live in [DESIGN.md](DESIGN.md); the security design in [SECURITY.md](SECURITY.md).
 
+## Submission notes
+
+- **Attempted:** Stage 1 in full, and Stage 2 in full — the JWT auth/RBAC backend, the React ops panel, and [SECURITY.md](SECURITY.md). From the stretch list: the key-based idempotent stop, the admin wallet top-up, the cross-service e2e script (`scripts/e2e.sh`, also a CI job), and OpenAPI docs via springdoc.
+- **Not attempted:** a reservation concept, time-of-use tariffs, splitting the wallet into its own service, and a real event broker (the `SessionCompleted` event is log-only — reasoning in [DESIGN.md](DESIGN.md)).
+- **Time spent:** approximately 10 hours across several evenings.
+- **Where the reasoning lives:** [DESIGN.md](DESIGN.md) for domain and architecture trade-offs, [SECURITY.md](SECURITY.md) for the Stage 2 security design.
+
 ## Architecture at a glance
 
 ```
@@ -203,10 +210,11 @@ In use it reads like a plain ops console: a header with your username, role badg
 
 ## Time spent & what I'd do next
 
-About 8 hours across several evenings.
+About 10 hours across several evenings.
 
 Next, in rough order:
 
 - Splitting the wallet out of session-service; the `WalletService` interface is the prepared seam.
 - Wiring the acting user (the JWT `sub`) into the domain audit log lines (the plan is in [SECURITY.md](SECURITY.md)).
 - A reconciliation job for stuck-OCCUPIED connectors (the recovery design is in [DESIGN.md](DESIGN.md)).
+- Refresh tokens for the panel, and the remaining stretch ideas: a reservation concept and time-of-use tariffs.
