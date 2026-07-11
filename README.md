@@ -173,9 +173,11 @@ then open http://localhost:5173 and log in as `admin`/`admin123` or `viewer`/`vi
 The four screens:
 
 - **Login** — checks credentials against `POST /auth/login` and shows the backend's error inline on a wrong password.
-- **Stations** — read-only table of station 1's connectors with type, power, tariff and a color-coded AVAILABLE/OCCUPIED status.
+- **Stations** — table of station 1's connectors with type, power, tariff and a color-coded AVAILABLE/OCCUPIED status; on an AVAILABLE connector an admin can start a session inline (driver userId, defaulting to seeded driver 7), while a viewer sees the button disabled with a "Requires ADMIN role" tooltip.
 - **Sessions** — all sessions newest-first with status, cost and start time; click a row for its receipt.
-- **Session receipt** — every field of one session including the tariff snapshot; if the session is ACTIVE an admin gets the one write action, "Stop session" (energy input → receipt with cost and remaining wallet balance), while a viewer sees the same button disabled with a "Requires ADMIN role" tooltip — and the backend enforces the role either way.
+- **Session receipt** — every field of one session including the tariff snapshot; if the session is ACTIVE an admin gets the stop action (energy input → receipt with cost and remaining wallet balance), while a viewer sees the same disabled-button treatment — and the backend enforces the role either way.
+
+The brief asks for one role-gated write action; we added start as a second so the whole start → stop flow can be driven from the panel. Alternatively, the same flow works over the raw API — the curl transcript in [Try the flow](#try-the-flow) above.
 
 In use it reads like a plain ops console: a header with your username, role badge and the two tabs; tables with visible loading text, red error banners carrying the backend's own error messages (including a "session expired" notice that returns you to login when a token dies mid-use), and empty-state text rather than blank space. It is deliberately unstyled beyond spacing and status colors — the case study grades access control and clarity, not pixels.
 

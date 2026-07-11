@@ -20,7 +20,7 @@ Wallet top-up is not implemented (it remains on the stretch list), so it has no 
 
 ## How the APIs are protected
 
-Both services run a stateless Spring Security filter chain: no cookies, no server session — which is also why CSRF protection is disabled; there is no ambient credential a cross-site request could ride on. The open paths are exactly `/auth/login` (session-service) and `/health/**` on both (the k8s liveness/readiness probes depend on it). Everything else is 401 `UNAUTHORIZED` without a valid token — a garbage or expired token gets the same clean 401, never a 500 — and the write endpoints (`POST /sessions`, `POST /sessions/{id}/stop`, occupy/release) are 403 `FORBIDDEN` for an authenticated non-ADMIN. Enforcement is entirely server-side: the panel showing a viewer a disabled stop button is UX, not security.
+Both services run a stateless Spring Security filter chain: no cookies, no server session — which is also why CSRF protection is disabled; there is no ambient credential a cross-site request could ride on. The open paths are exactly `/auth/login` (session-service) and `/health/**` on both (the k8s liveness/readiness probes depend on it). Everything else is 401 `UNAUTHORIZED` without a valid token — a garbage or expired token gets the same clean 401, never a 500 — and the write endpoints (`POST /sessions`, `POST /sessions/{id}/stop`, occupy/release) are 403 `FORBIDDEN` for an authenticated non-ADMIN. Enforcement is entirely server-side: the panel showing a viewer disabled start/stop buttons is UX, not security.
 
 ## Token validation across services: shared HS256 secret
 
