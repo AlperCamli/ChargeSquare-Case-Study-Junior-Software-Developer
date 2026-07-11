@@ -4,6 +4,8 @@ import com.chargesquare.session.auth.LoginRequest;
 import com.chargesquare.session.auth.LoginResponse;
 import com.chargesquare.session.auth.PanelRole;
 import com.chargesquare.session.common.ErrorResponse;
+import com.chargesquare.session.session.Session;
+import com.chargesquare.session.session.SessionRepository;
 import com.chargesquare.session.session.SessionResponse;
 import com.chargesquare.session.session.StartSessionRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +25,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,6 +52,9 @@ class SessionAuthIntegrationTest {
 
 	@Autowired
 	private TestRestTemplate restTemplate;
+
+	@Autowired
+	private SessionRepository sessionRepository;
 
 	@BeforeEach
 	void stripDefaultAuth() {
@@ -123,12 +130,37 @@ class SessionAuthIntegrationTest {
 		assertThat(response.getBody().error()).isEqualTo("FORBIDDEN");
 	}
 
+	// GET /sessions backs the Stage 2 ops panel: read for any authenticated role,
+	// 401 without a token, newest session first.
+	@Test
+	void listAllSessions_viewerTokenOkNewestFirst_noTokenUnauthorized() {
+		long olderId = sessionRepository.save(newActiveSession()).getId();
+		long newerId = sessionRepository.save(newActiveSession()).getId();
+
+		ResponseEntity<SessionResponse[]> list = restTemplate.exchange(
+				"/sessions", HttpMethod.GET, withBearer(TestTokens.viewer()), SessionResponse[].class);
+
+		assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(list.getBody()).isNotNull();
+		List<Long> ids = Arrays.stream(list.getBody()).map(SessionResponse::sessionId).toList();
+		assertThat(ids).containsSubsequence(newerId, olderId);
+
+		ResponseEntity<ErrorResponse> noToken = restTemplate.getForEntity("/sessions", ErrorResponse.class);
+		assertThat(noToken.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+		assertThat(noToken.getBody()).isNotNull();
+		assertThat(noToken.getBody().error()).isEqualTo("UNAUTHORIZED");
+	}
+
 	@Test
 	void getUserSessions_viewerToken_ok() {
 		ResponseEntity<SessionResponse[]> response = restTemplate.exchange(
 				"/users/7/sessions", HttpMethod.GET, withBearer(TestTokens.viewer()), SessionResponse[].class);
 
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+	}
+
+	private Session newActiveSession() {
+		return new Session(7L, 10L, Instant.now(), new BigDecimal("8.50"), new BigDecimal("2.00"), "TRY");
 	}
 
 	private HttpEntity<Void> withBearer(String token) {

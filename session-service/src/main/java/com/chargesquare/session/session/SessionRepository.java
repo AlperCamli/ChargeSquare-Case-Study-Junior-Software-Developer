@@ -11,6 +11,8 @@ public interface SessionRepository extends JpaRepository<Session, Long> {
 
 	List<Session> findByUserIdOrderById(Long userId);
 
+	List<Session> findAllByOrderByIdDesc();
+
 	// Conditional update, same pattern as station's occupy: of two concurrent
 	// stops only one finds status ACTIVE and updates, so the stop-twice guard
 	// holds under concurrent requests, not just sequential ones.

@@ -31,6 +31,11 @@ public class SessionController {
 		return sessionService.stop(id, request);
 	}
 
+	@GetMapping("/sessions")
+	public List<SessionResponse> getAllSessions() {
+		return sessionService.getAllSessions();
+	}
+
 	@GetMapping("/sessions/{id}")
 	public SessionResponse getSession(@PathVariable long id) {
 		return sessionService.getSession(id);

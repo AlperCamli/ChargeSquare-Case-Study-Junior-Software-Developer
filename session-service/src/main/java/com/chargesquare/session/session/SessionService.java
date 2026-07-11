@@ -99,6 +99,14 @@ public class SessionService {
 		return SessionResponse.of(session);
 	}
 
+	// Added for the Stage 2 ops panel: its sessions screen lists all sessions, newest first.
+	@Transactional(readOnly = true)
+	public List<SessionResponse> getAllSessions() {
+		return sessionRepository.findAllByOrderByIdDesc().stream()
+				.map(SessionResponse::of)
+				.toList();
+	}
+
 	@Transactional(readOnly = true)
 	public List<SessionResponse> getUserSessions(long userId) {
 		if (!userRepository.existsById(userId)) {
