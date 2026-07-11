@@ -193,6 +193,25 @@ class SessionLifecycleIntegrationTest {
 		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
 	}
 
+	// One active session per user: while a session is ACTIVE, a second start for
+	// the same user is rejected — even on a different connector — before any
+	// station call, so no connector is touched and no session row is created.
+	@Test
+	void startSession_userAlreadyHasActiveSession_conflictNoStationCallNoSessionRow() {
+		expectStartCallsOnConnector10();
+		postStartSession();
+		long sessionsBefore = sessionRepository.count();
+
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 11L), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("SESSION_ALREADY_ACTIVE");
+		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
+		// tearDown's stationServer.verify() proves the second start made no station call
+	}
+
 	@Test
 	void startSession_missingUserId_validationErrorAndNoStationCall() {
 		long sessionsBefore = sessionRepository.count();

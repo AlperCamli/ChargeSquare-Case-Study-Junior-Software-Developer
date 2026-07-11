@@ -11,6 +11,8 @@ public interface SessionRepository extends JpaRepository<Session, Long> {
 
 	List<Session> findByUserIdOrderById(Long userId);
 
+	boolean existsByUserIdAndStatus(Long userId, SessionStatus status);
+
 	List<Session> findAllByOrderByIdDesc();
 
 	// Conditional update, same pattern as station's occupy: of two concurrent

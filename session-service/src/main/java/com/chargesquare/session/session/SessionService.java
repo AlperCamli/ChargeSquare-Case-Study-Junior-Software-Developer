@@ -48,6 +48,13 @@ public class SessionService {
 			throw new UserNotFoundException(request.userId());
 		}
 
+		// One active session per user: a second start is rejected before any
+		// station call, so the connector is never touched. Plain read, same
+		// best-effort stance as the debt gate below.
+		if (sessionRepository.existsByUserIdAndStatus(request.userId(), SessionStatus.ACTIVE)) {
+			throw new SessionAlreadyActiveException(request.userId());
+		}
+
 		// Debt gate: a strictly negative balance blocks new starts until the wallet
 		// is topped up (zero may start). Checked before any station call so a
 		// rejected start never touches the connector. Plain read, not serialized
