@@ -60,6 +60,8 @@ export function makeApi(token, onUnauthorized) {
     listConnectors: (stationId) => request(`${STATION_API}/stations/${stationId}/connectors`, ctx),
     listSessions: () => request(`${SESSION_API}/sessions`, ctx),
     getSession: (id) => request(`${SESSION_API}/sessions/${id}`, ctx),
+    startSession: (userId, connectorId) =>
+      request(`${SESSION_API}/sessions`, { ...ctx, method: 'POST', body: { userId, connectorId } }),
     stopSession: (id, energyKwh) =>
       request(`${SESSION_API}/sessions/${id}/stop`, { ...ctx, method: 'POST', body: { energyKwh } }),
   }

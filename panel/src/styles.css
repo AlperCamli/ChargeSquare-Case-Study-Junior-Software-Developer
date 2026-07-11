@@ -201,7 +201,8 @@ table.detail th {
 }
 
 .login-form label,
-.stop-form label {
+.stop-form label,
+.start-form label {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -212,6 +213,23 @@ table.detail th {
   color: #666;
   font-size: 0.8rem;
   margin: 0;
+}
+
+/* inline start form inside a stations-table cell */
+.start-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.start-form input {
+  width: 7rem;
+}
+
+.start-form .error-banner {
+  margin: 0;
+  flex-basis: 100%;
 }
 
 /* stop form on the receipt screen */
