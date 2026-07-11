@@ -1,6 +1,6 @@
 # ChargeSquare — EV Charging Case Study
 
-A take-home exercise: one correct slice of an EV-charging backend. A driver starts a charging session on a connector, stops it, the cost is calculated from a tariff snapshotted at start, and the amount is settled against a prepaid wallet — start → stop → bill → settle. The shape is two Spring Boot services plus one PostgreSQL database, runnable with a single compose command. Stage 2 adds JWT authentication with role enforcement and a small React ops panel ([details below](#stage-2--admin-panel--security)). Design decisions and trade-offs live in [DESIGN.md](DESIGN.md); the security design in [SECURITY.md](SECURITY.md).
+A take-home exercise: one correct slice of an EV-charging backend. A driver starts a charging session on a connector, stops it, the cost is calculated from a tariff snapshotted at start, and the amount is settled against a prepaid wallet — start → stop → bill → settle. The shape is two Spring Boot services plus one PostgreSQL database, runnable with a single compose command. Stage 2 adds JWT authentication with role enforcement and a small React ops panel ([details below](#stage-2--admin-panel--security)). From the stretch list, four items are implemented on top: a key-based idempotent stop (`Idempotency-Key` header), an admin wallet top-up endpoint, a cross-service end-to-end test against the real compose stack, and OpenAPI docs via springdoc. Design decisions and trade-offs live in [DESIGN.md](DESIGN.md); the security design in [SECURITY.md](SECURITY.md).
 
 ## Architecture at a glance
 
@@ -103,13 +103,16 @@ The full transcript — second tariff, restart-persistence proof, and the emitte
 | POST | `/connectors/{id}/occupy` | station :8081 | ADMIN | Internal — called by session-service on start | 404 `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` |
 | POST | `/connectors/{id}/release` | station :8081 | ADMIN | Internal — called by session-service on stop; idempotent (releasing an AVAILABLE connector is a 200 no-op) | 404 `CONNECTOR_NOT_FOUND` |
 | POST | `/sessions` | session :8082 | ADMIN | Start a session; snapshots the tariff onto it | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` / `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED`, 503 `DEPENDENCY_UNAVAILABLE` |
-| POST | `/sessions/{id}/stop` | session :8082 | ADMIN | Stop, bill from the snapshot, debit the wallet | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE` |
+| POST | `/sessions/{id}/stop` | session :8082 | ADMIN | Stop, bill from the snapshot, debit the wallet; an optional `Idempotency-Key` header makes a retry replay the original receipt instead of the 409 | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE` |
+| POST | `/users/{userId}/wallet/topup` | session :8082 | ADMIN | Top up a wallet: `{"amount":100.00}` → the new balance | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` |
 | GET | `/sessions` | session :8082 | any role | All sessions, newest first (the panel's ops list) | — |
 | GET | `/sessions/{id}` | session :8082 | any role | Session details / receipt | 404 `SESSION_NOT_FOUND` |
 | GET | `/users/{userId}/sessions` | session :8082 | any role | All sessions of a user | 404 `USER_NOT_FOUND` |
 | GET | `/health` | both | open | Health with liveness/readiness groups (subpaths `/health/liveness`, `/health/readiness`) | — |
 
 Every error uses the same body shape: `{"error":"<CODE>","message":"..."}`. Endpoints marked *any role* or *ADMIN* return 401 `UNAUTHORIZED` without a valid token and 403 `FORBIDDEN` when the token lacks the required role. Unknown paths return 404 `NOT_FOUND`, wrong HTTP methods 405 `METHOD_NOT_ALLOWED`, and unexpected failures a stack-trace-free 500 `INTERNAL_ERROR`.
+
+Interactive OpenAPI docs (springdoc): http://localhost:8081/swagger-ui.html (station-service) and http://localhost:8082/swagger-ui.html (session-service).
 
 ## Stack
 
@@ -131,7 +134,15 @@ cd station-service && ./mvnw verify
 cd session-service && ./mvnw verify
 ```
 
-38 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503), one real concurrency test — two parallel stops on the same session end with exactly one winner, one charge, one release — and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
+46 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503), the idempotent-stop matrix (same-key replay returns the original receipt, different key → 409, key reuse across sessions → 400), two real concurrency tests — parallel stops on one session end with exactly one charge and one release, whether the loser gets a 409 (no key) or the replayed receipt (same key) — the wallet top-up rules, and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
+
+There is also one cross-service end-to-end test that runs the real compose stack (both services + Postgres, no stubs) and drives login → start → stop with an `Idempotency-Key` → replay → viewer-403, asserting on the canonical numbers. It requires Docker and `jq`, and it **destroys and recreates the compose volume**:
+
+```
+./scripts/e2e.sh
+```
+
+CI runs it as a third job on every push.
 
 ## Configuration
 
@@ -196,8 +207,6 @@ About 8 hours across several evenings.
 
 Next, in rough order:
 
-- Stage 2: a login endpoint issuing a JWT, role enforcement on both services, and a small React panel.
-- Idempotent stop: an `Idempotency-Key` so a retried stop returns the original receipt instead of a 409 (see [DESIGN.md](DESIGN.md)).
-- A wallet top-up endpoint — currently the balance only moves down and is only visible on the stop receipt.
 - Splitting the wallet out of session-service; the `WalletService` interface is the prepared seam.
-- OpenAPI (springdoc) for browsable API docs.
+- Wiring the acting user (the JWT `sub`) into the domain audit log lines (the plan is in [SECURITY.md](SECURITY.md)).
+- A reconciliation job for stuck-OCCUPIED connectors (the recovery design is in [DESIGN.md](DESIGN.md)).

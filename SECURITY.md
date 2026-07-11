@@ -14,13 +14,12 @@ How Stage 2 protects this system, the trade-offs chosen, and what we would build
 | List stations & connectors | ✔ | ✔ |
 | List sessions / view a receipt | ✔ | ✔ |
 | Start / stop a session | — | ✔ |
+| Top up a wallet | — | ✔ |
 | Internal occupy/release (service-to-service) | — | ✔ (forwarded admin token) |
-
-Wallet top-up is not implemented (it remains on the stretch list), so it has no row; if built it would be ADMIN-only.
 
 ## How the APIs are protected
 
-Both services run a stateless Spring Security filter chain: no cookies, no server session — which is also why CSRF protection is disabled; there is no ambient credential a cross-site request could ride on. The open paths are exactly `/auth/login` (session-service) and `/health/**` on both (the k8s liveness/readiness probes depend on it). Everything else is 401 `UNAUTHORIZED` without a valid token — a garbage or expired token gets the same clean 401, never a 500 — and the write endpoints (`POST /sessions`, `POST /sessions/{id}/stop`, occupy/release) are 403 `FORBIDDEN` for an authenticated non-ADMIN. Enforcement is entirely server-side: the panel showing a viewer disabled start/stop buttons is UX, not security.
+Both services run a stateless Spring Security filter chain: no cookies, no server session — which is also why CSRF protection is disabled; there is no ambient credential a cross-site request could ride on. The open paths are exactly `/auth/login` (session-service), `/health/**` on both (the k8s liveness/readiness probes depend on it), and the OpenAPI docs paths (`/v3/api-docs/**`, `/swagger-ui/**`) on both — the docs describe no secrets here; a real deployment might gate them. Everything else is 401 `UNAUTHORIZED` without a valid token — a garbage or expired token gets the same clean 401, never a 500 — and the write endpoints (`POST /sessions`, `POST /sessions/{id}/stop`, the wallet top-up, occupy/release) are 403 `FORBIDDEN` for an authenticated non-ADMIN. Enforcement is entirely server-side: the panel showing a viewer disabled start/stop buttons is UX, not security.
 
 ## Token validation across services: shared HS256 secret
 
@@ -48,13 +47,13 @@ The JWT secret and DB credentials come from environment variables (12-factor): c
 
 ## Audit logging plan
 
-Ops-panel actions move money, so disputes need attribution: who stopped which session, and what was charged. The plan is one structured log line per security-relevant action — session start/stop, wallet top-ups once they exist, failed logins — each carrying a timestamp and the actor (the JWT `sub`):
+Ops-panel actions move money, so disputes need attribution: who stopped which session, and what was charged. The plan is one structured log line per security-relevant action — session start/stop, wallet top-ups, failed logins — each carrying a timestamp and the actor (the JWT `sub`):
 
 ```
 2026-07-10T16:44:12Z AUDIT action=SESSION_STOP actor=admin sessionId=101 cost=108.25
 ```
 
-Honest status: the current logs already cover the domain actions (session started/stopped, cost charged, wallet debited, failed logins by username) but do not yet carry the actor's identity on the domain lines; wiring the JWT `sub` into them is the natural next step.
+Honest status: the current logs already cover the domain actions (session started/stopped, cost charged, wallet debited and topped up, failed logins by username) but do not yet carry the actor's identity on the domain lines; wiring the JWT `sub` into them is the natural next step.
 
 ## Deliberately not built
 

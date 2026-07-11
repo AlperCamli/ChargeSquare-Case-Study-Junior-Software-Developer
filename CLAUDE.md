@@ -10,7 +10,7 @@ Take-home for a Junior Backend Developer role. Goal: one clean, correct slice of
 - Cross-service communication: session-service → station-service over real HTTP (RestClient). Connect + read timeout 2s. On dependency failure: fail fast, return 503 DEPENDENCY_UNAVAILABLE, change nothing. NO retries, NO fallbacks (documented decision).
 
 ## Stack (decided)
-Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway migrations, PostgreSQL 16, springdoc-openapi (later step), JUnit 5. Stage 2: JWT (HS256, jjwt), React + Vite panel.
+Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway migrations, PostgreSQL 16, springdoc-openapi 2.8.6 (built, step 11), JUnit 5. Stage 2: JWT (HS256, jjwt), React + Vite panel.
 
 ## Domain rules (the graded core — never violate)
 - Connector status: AVAILABLE | OCCUPIED. Session status: ACTIVE | COMPLETED.
@@ -26,6 +26,7 @@ Java 21, Spring Boot 3.5.x, Maven (wrapper committed), spring-data-jpa + Flyway 
   - missing/invalid fields (no userId, missing or negative energyKwh) → 400 VALIDATION_ERROR
   - connector status must always end consistent with session state
 - Stop releases the connector AFTER the billing transaction commits; a failed release never fails the stop.
+- Idempotent stop (stretch, built): POST /sessions/{id}/stop takes an OPTIONAL Idempotency-Key header (non-blank, ≤ 100 chars; invalid → 400 VALIDATION_ERROR). Key + wallet_balance_after are persisted in the settlement transaction. Retrying a COMPLETED session with the SAME key → 200 with the original stored receipt, no second debit (also under concurrency: two same-key racing stops → two identical 200s, one debit). A DIFFERENT or missing key on a COMPLETED session → 409 SESSION_NOT_ACTIVE unchanged. A key already used by ANOTHER session → 400 (partial unique index). No header → exactly the pre-key behavior.
 - After a successful stop, log (log-only, no broker) one JSON domain event:
   {"event":"SessionCompleted","sessionId":...,"userId":...,"connectorId":...,"energyKwh":...,"cost":...,"occurredAt":"..."}
 - Log key actions: session started, session stopped, cost charged, wallet debited.
@@ -45,7 +46,7 @@ Codes: CONNECTOR_NOT_FOUND, CONNECTOR_OCCUPIED, STATION_NOT_FOUND, USER_NOT_FOUN
 Everything via environment variables (12-factor): ports, DB URL/user/password, downstream service URLs, seed defaults. `.env.example` committed with placeholders; real `.env` gitignored. No secrets in code, compose, or k8s manifests.
 
 ## Out of scope — NEVER build (write a DESIGN.md paragraph instead if relevant)
-Caching layers, message brokers, sagas, retry/backoff machinery, idempotency infrastructure (a simple idempotent-stop state guard is a late stretch step), service mesh, rate limiting, exactly-once delivery, OAuth/refresh tokens, real user store, HPA/ingress.
+Caching layers, message brokers, sagas, retry/backoff machinery, idempotency infrastructure beyond the key-based idempotent stop (built in step 11 — no generic middleware/store on top of it), service mesh, rate limiting, exactly-once delivery, OAuth/refresh tokens, real user store, HPA/ingress.
 
 ## Testing philosophy
 Few, meaningful tests: the cost-calculation worked example, the start→stop lifecycle, at least one invalid case (occupied start, double stop). One good integration-style test beats many trivial ones. No coverage chasing.
@@ -65,7 +66,7 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
   - 10.5: second gated write — ADMIN start-session on the Stations screen (inline userId form on AVAILABLE rows) so the panel drives the full start → stop flow without curl
 - [x] 10. SECURITY.md + auth env wiring in compose/k8s + README update
-- [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI (~~k8s probes~~ — done in step 6 with the manifests)
+- [x] 11. Stretch — all four landed: key-based idempotent stop (stored receipt replay), ADMIN wallet top-up, cross-service e2e script (scripts/e2e.sh, third CI job), OpenAPI via springdoc 2.8.6 on both services (swagger-ui + /v3/api-docs permitAll) (~~k8s probes~~ — done in step 6 with the manifests)
 - [ ] 12. Final audit against the case study's acceptance checklist, clean-clone test, "time spent / what I'd do next" note
 
 ## Stage 2 decisions (for later sessions)

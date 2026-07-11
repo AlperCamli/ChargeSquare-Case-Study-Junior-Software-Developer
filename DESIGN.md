@@ -20,7 +20,7 @@
 
 ## Idempotent retries
 
-Suppose the app sends a stop, the response is lost on the network, and the client retries. The naive failure is a double charge: both executions compute the cost and debit the wallet. Our state guard already prevents that — completing a session is a conditional UPDATE that only matches an ACTIVE row, and the wallet debit lives in the same transaction, so the retry matches zero rows and gets a clean 409 `SESSION_NOT_ACTIVE` with no second debit; the concurrent double-stop test proves exactly this. What the guard does not give the client is certainty: a 409 alone cannot distinguish "my earlier stop actually worked" from "someone else stopped this session", so the client still doesn't know whether it was charged. A true idempotent no-op would add an `Idempotency-Key` column with a unique constraint; a retry carrying the same key would get back the original receipt with a 200 instead of a 409. In production we would choose the key approach: the 409 protects the money, but returning the original receipt is what actually resolves the client's uncertainty. For this exercise the guard is sufficient and the key mechanism is the first item on the stretch list.
+Suppose the app sends a stop, the response is lost on the network, and the client retries. The naive failure is a double charge: both executions compute the cost and debit the wallet. Our state guard already prevents that — completing a session is a conditional UPDATE that only matches an ACTIVE row, and the wallet debit lives in the same transaction, so the retry matches zero rows and gets a clean 409 `SESSION_NOT_ACTIVE` with no second debit; the concurrent double-stop test proves exactly this. What the guard does not give the client is certainty: a 409 alone cannot distinguish "my earlier stop actually worked" from "someone else stopped this session", so the client still doesn't know whether it was charged. A true idempotent no-op adds an `Idempotency-Key` column with a unique constraint; a retry carrying the same key gets back the original receipt with a 200 instead of a 409. The 409 protects the money, but returning the original receipt is what actually resolves the client's uncertainty — so the key approach is what production would choose, and it is now implemented here (stretch): a stop may carry an optional `Idempotency-Key`, a retry of the same completed stop with the same key replays the stored receipt as a 200 with no second debit, and a different or missing key still gets the 409.
 
 ## Stuck connectors and partial failure
 
@@ -28,9 +28,7 @@ A connector can get stuck OCCUPIED here in two ways. On the start path, the occu
 
 ## Known gaps / unfinished
 
-(Authentication and RBAC were a Stage-1 gap here; Stage 2 closed it — see [SECURITY.md](SECURITY.md) for that design.)
+(Authentication and RBAC were a Stage-1 gap here; Stage 2 closed it. The idempotency-key stop, a wallet top-up endpoint, a cross-service e2e test and OpenAPI docs were stretch gaps; step 11 closed them — see [SECURITY.md](SECURITY.md) and the README.)
 
-- A retried stop gets a 409, not the original receipt — the idempotency-key upgrade above is unbuilt (stretch).
 - Single currency (TRY) assumed everywhere.
-- No wallet top-up or balance endpoint; the balance is only visible on the stop receipt — a deliberate scope cut.
-- No OpenAPI spec yet (stretch).
+- The domain audit log lines do not yet carry the acting user's identity (the plan is in [SECURITY.md](SECURITY.md)).
