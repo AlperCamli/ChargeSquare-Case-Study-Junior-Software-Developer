@@ -1,5 +1,7 @@
 package com.chargesquare.session.wallet;
 
+import com.chargesquare.session.user.UserNotFoundException;
+import com.chargesquare.session.user.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -13,9 +15,11 @@ public class WalletServiceImpl implements WalletService {
 	private static final Logger log = LoggerFactory.getLogger(WalletServiceImpl.class);
 
 	private final WalletRepository walletRepository;
+	private final UserRepository userRepository;
 
-	public WalletServiceImpl(WalletRepository walletRepository) {
+	public WalletServiceImpl(WalletRepository walletRepository, UserRepository userRepository) {
 		this.walletRepository = walletRepository;
+		this.userRepository = userRepository;
 	}
 
 	@Override
@@ -32,6 +36,22 @@ public class WalletServiceImpl implements WalletService {
 		// compared (out of scope, noted as an assumption for the README).
 		walletRepository.save(wallet);
 		log.info("wallet debited: user {}, amount {}, balance {}", userId, amount, wallet.getBalance());
+		return wallet.getBalance();
+	}
+
+	@Override
+	@Transactional
+	public BigDecimal credit(long userId, BigDecimal amount) {
+		// Unlike debit (called with a settled session's userId), credit takes the
+		// client's raw path variable — an unknown user is an expected 404 here.
+		if (!userRepository.existsById(userId)) {
+			throw new UserNotFoundException(userId);
+		}
+		Wallet wallet = walletRepository.findById(userId)
+				.orElseThrow(() -> new IllegalStateException("wallet missing for user " + userId));
+		wallet.credit(amount);
+		walletRepository.save(wallet);
+		log.info("wallet topped up: user {}, amount {}, balance {}", userId, amount, wallet.getBalance());
 		return wallet.getBalance();
 	}
 }

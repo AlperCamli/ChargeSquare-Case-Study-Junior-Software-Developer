@@ -18,6 +18,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -119,6 +120,18 @@ class SessionAuthIntegrationTest {
 	}
 
 	@Test
+	void walletTopUp_viewerToken_forbidden() {
+		ResponseEntity<ErrorResponse> response = restTemplate.exchange(
+				"/users/7/wallet/topup", HttpMethod.POST,
+				new HttpEntity<>("{\"amount\":100.00}", jsonBearerHeaders(TestTokens.viewer())),
+				ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("FORBIDDEN");
+	}
+
+	@Test
 	void startSession_viewerToken_forbidden() {
 		ResponseEntity<ErrorResponse> response = restTemplate.exchange(
 				"/sessions", HttpMethod.POST,
@@ -170,6 +183,12 @@ class SessionAuthIntegrationTest {
 	private HttpHeaders bearerHeaders(String token) {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setBearerAuth(token);
+		return headers;
+	}
+
+	private HttpHeaders jsonBearerHeaders(String token) {
+		HttpHeaders headers = bearerHeaders(token);
+		headers.setContentType(MediaType.APPLICATION_JSON);
 		return headers;
 	}
 }

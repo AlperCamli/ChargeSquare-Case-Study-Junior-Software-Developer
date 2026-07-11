@@ -9,4 +9,6 @@ import java.math.BigDecimal;
 public interface WalletService {
 
 	BigDecimal debit(long userId, BigDecimal amount);
+
+	BigDecimal credit(long userId, BigDecimal amount);
 }

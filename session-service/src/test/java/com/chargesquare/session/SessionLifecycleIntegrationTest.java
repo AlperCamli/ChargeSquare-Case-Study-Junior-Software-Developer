@@ -7,6 +7,7 @@ import com.chargesquare.session.session.SessionResponse;
 import com.chargesquare.session.session.SessionStatus;
 import com.chargesquare.session.session.StartSessionRequest;
 import com.chargesquare.session.session.StopSessionRequest;
+import com.chargesquare.session.wallet.TopUpResponse;
 import com.chargesquare.session.wallet.WalletRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -567,6 +568,47 @@ class SessionLifecycleIntegrationTest {
 		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
 		// exactly one release call: the single expectation above must be satisfied by now
 		stationServer.verify();
+	}
+
+	// --- wallet top-up (stretch) ---
+
+	@Test
+	void walletTopUp_increasesBalanceByExactlyAmount() {
+		ResponseEntity<TopUpResponse> response = restTemplate.postForEntity(
+				"/users/7/wallet/topup", jsonEntity("{\"amount\":100.00}"), TopUpResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().userId()).isEqualTo(7L);
+		assertThat(response.getBody().balance()).isEqualByComparingTo("600.00");
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("600.00");
+	}
+
+	@Test
+	void walletTopUp_zeroNegativeOrTooManyDecimals_validationErrorBalanceUnchanged() {
+		ResponseEntity<ErrorResponse> zero = restTemplate.postForEntity(
+				"/users/7/wallet/topup", jsonEntity("{\"amount\":0}"), ErrorResponse.class);
+		ResponseEntity<ErrorResponse> negative = restTemplate.postForEntity(
+				"/users/7/wallet/topup", jsonEntity("{\"amount\":-50}"), ErrorResponse.class);
+		ResponseEntity<ErrorResponse> threeDecimals = restTemplate.postForEntity(
+				"/users/7/wallet/topup", jsonEntity("{\"amount\":10.001}"), ErrorResponse.class);
+
+		for (ResponseEntity<ErrorResponse> response : List.of(zero, negative, threeDecimals)) {
+			assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+			assertThat(response.getBody()).isNotNull();
+			assertThat(response.getBody().error()).isEqualTo("VALIDATION_ERROR");
+		}
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("500.00");
+	}
+
+	@Test
+	void walletTopUp_unknownUser_notFound() {
+		ResponseEntity<ErrorResponse> response = restTemplate.postForEntity(
+				"/users/999/wallet/topup", jsonEntity("{\"amount\":100.00}"), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("USER_NOT_FOUND");
 	}
 
 	// --- reads ---

@@ -27,6 +27,10 @@ public class Wallet {
 		this.balance = this.balance.subtract(amount);
 	}
 
+	public void credit(BigDecimal amount) {
+		this.balance = this.balance.add(amount);
+	}
+
 	public Long getUserId() {
 		return userId;
 	}

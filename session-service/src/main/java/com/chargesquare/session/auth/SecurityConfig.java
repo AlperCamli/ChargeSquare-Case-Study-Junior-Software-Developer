@@ -35,7 +35,8 @@ public class SecurityConfig {
 				.authorizeHttpRequests(auth -> auth
 						// /health/** keeps the k8s liveness/readiness probes token-free
 						.requestMatchers("/auth/login", "/health", "/health/**").permitAll()
-						.requestMatchers(HttpMethod.POST, "/sessions", "/sessions/*/stop").hasRole("ADMIN")
+						.requestMatchers(HttpMethod.POST, "/sessions", "/sessions/*/stop", "/users/*/wallet/topup")
+						.hasRole("ADMIN")
 						.anyRequest().authenticated())
 				.exceptionHandling(handling -> handling
 						.authenticationEntryPoint(errorResponses)
