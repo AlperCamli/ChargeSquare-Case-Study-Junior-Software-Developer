@@ -31,3 +31,13 @@ jobs:
         run: docker build -t chargesquare/station-service:${{ github.sha }} station-service
       - name: Build session-service image
         run: docker build -t chargesquare/session-service:${{ github.sha }} session-service
+
+  # runs the real compose stack and drives start -> stop across both services
+  e2e:
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    steps:
+      - uses: actions/checkout@v4
+      # ubuntu-latest ships docker compose and jq
+      - name: Cross-service e2e
+        run: ./scripts/e2e.sh
