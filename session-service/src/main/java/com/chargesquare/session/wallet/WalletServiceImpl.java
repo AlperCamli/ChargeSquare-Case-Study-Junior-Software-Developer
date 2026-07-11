@@ -23,14 +23,23 @@ public class WalletServiceImpl implements WalletService {
 	}
 
 	@Override
-	@Transactional
-	public BigDecimal debit(long userId, BigDecimal amount) {
+	@Transactional(readOnly = true)
+	public BigDecimal getBalance(long userId) {
 		// Every user row is seeded together with a wallet row; a missing wallet is a
 		// broken invariant, so it surfaces as INTERNAL_ERROR — no dedicated error code.
+		return walletRepository.findById(userId)
+				.orElseThrow(() -> new IllegalStateException("wallet missing for user " + userId))
+				.getBalance();
+	}
+
+	@Override
+	@Transactional
+	public BigDecimal debit(long userId, BigDecimal amount) {
 		Wallet wallet = walletRepository.findById(userId)
 				.orElseThrow(() -> new IllegalStateException("wallet missing for user " + userId));
-		// Negative balances are allowed: the energy is already physically delivered,
-		// rejecting would strand the connector OCCUPIED (policy documented in DESIGN.md).
+		// Negative balances are allowed on debit: the energy is already physically
+		// delivered, rejecting would strand the connector OCCUPIED. Debt is collected
+		// instead by gating the NEXT start (policy documented in DESIGN.md).
 		wallet.debit(amount);
 		// Single-currency assumption: wallet currency vs tariff currency is never
 		// compared (out of scope, noted as an assumption for the README).

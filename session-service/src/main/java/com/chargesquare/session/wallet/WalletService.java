@@ -8,6 +8,8 @@ import java.math.BigDecimal;
  */
 public interface WalletService {
 
+	BigDecimal getBalance(long userId);
+
 	BigDecimal debit(long userId, BigDecimal amount);
 
 	BigDecimal credit(long userId, BigDecimal amount);

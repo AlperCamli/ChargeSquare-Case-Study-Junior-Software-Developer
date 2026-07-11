@@ -7,12 +7,15 @@ import com.chargesquare.session.station.ConnectorStatus;
 import com.chargesquare.session.station.StationClient;
 import com.chargesquare.session.user.UserNotFoundException;
 import com.chargesquare.session.user.UserRepository;
+import com.chargesquare.session.wallet.InsufficientBalanceException;
+import com.chargesquare.session.wallet.WalletService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -25,15 +28,17 @@ public class SessionService {
 	private final SessionRepository sessionRepository;
 	private final UserRepository userRepository;
 	private final StationClient stationClient;
+	private final WalletService walletService;
 	private final SessionSettlementService settlementService;
 	private final SessionCompletedEventLogger eventLogger;
 
 	public SessionService(SessionRepository sessionRepository, UserRepository userRepository,
-			StationClient stationClient, SessionSettlementService settlementService,
-			SessionCompletedEventLogger eventLogger) {
+			StationClient stationClient, WalletService walletService,
+			SessionSettlementService settlementService, SessionCompletedEventLogger eventLogger) {
 		this.sessionRepository = sessionRepository;
 		this.userRepository = userRepository;
 		this.stationClient = stationClient;
+		this.walletService = walletService;
 		this.settlementService = settlementService;
 		this.eventLogger = eventLogger;
 	}
@@ -41,6 +46,15 @@ public class SessionService {
 	public SessionResponse start(StartSessionRequest request) {
 		if (!userRepository.existsById(request.userId())) {
 			throw new UserNotFoundException(request.userId());
+		}
+
+		// Debt gate: a strictly negative balance blocks new starts until the wallet
+		// is topped up (zero may start). Checked before any station call so a
+		// rejected start never touches the connector. Plain read, not serialized
+		// against a racing stop — best-effort by design (DESIGN.md).
+		BigDecimal balance = walletService.getBalance(request.userId());
+		if (balance.signum() < 0) {
+			throw new InsufficientBalanceException(request.userId(), balance);
 		}
 
 		ConnectorSnapshot connector = stationClient.getConnector(request.connectorId());
