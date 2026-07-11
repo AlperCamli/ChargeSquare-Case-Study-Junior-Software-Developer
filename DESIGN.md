@@ -28,7 +28,8 @@ A connector can get stuck OCCUPIED here in two ways. On the start path, the occu
 
 ## Known gaps / unfinished
 
-- No authentication yet — Stage 2 adds JWT login and role enforcement; until then the internal occupy/release endpoints are open.
+(Authentication and RBAC were a Stage-1 gap here; Stage 2 closed it — see [SECURITY.md](SECURITY.md) for that design.)
+
 - A retried stop gets a 409, not the original receipt — the idempotency-key upgrade above is unbuilt (stretch).
 - Single currency (TRY) assumed everywhere.
 - No wallet top-up or balance endpoint; the balance is only visible on the stop receipt — a deliberate scope cut.

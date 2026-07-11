@@ -63,7 +63,7 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
 - [x] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
 - [x] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
-- [ ] 10. SECURITY.md + auth env wiring in compose/k8s + README update
+- [x] 10. SECURITY.md + auth env wiring in compose/k8s + README update
 - [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI (~~k8s probes~~ — done in step 6 with the manifests)
 - [ ] 12. Final audit against the case study's acceptance checklist, clean-clone test, "time spent / what I'd do next" note
 

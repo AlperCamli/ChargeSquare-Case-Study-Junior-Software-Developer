@@ -4,6 +4,8 @@ Raw verification transcript from a clean volume — source material for README (
 
 Recorded 2026-07-10. The volume was destroyed first, so Flyway created both schemas and seeds from scratch and the walkthrough starts on a virgin database.
 
+Note: recorded during Stage 1, before JWT auth existed. Replaying these curls today requires logging in first and adding `-H "Authorization: Bearer $TOKEN"` — see the README's "Try the flow" for the current version.
+
 ## 1. Clean start
 
 $ docker compose down -v

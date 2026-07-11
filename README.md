@@ -1,6 +1,6 @@
 # ChargeSquare — EV Charging Case Study
 
-A take-home exercise: one correct slice of an EV-charging backend. A driver starts a charging session on a connector, stops it, the cost is calculated from a tariff snapshotted at start, and the amount is settled against a prepaid wallet — start → stop → bill → settle. The shape is two Spring Boot services plus one PostgreSQL database, runnable with a single compose command.
+A take-home exercise: one correct slice of an EV-charging backend. A driver starts a charging session on a connector, stops it, the cost is calculated from a tariff snapshotted at start, and the amount is settled against a prepaid wallet — start → stop → bill → settle. The shape is two Spring Boot services plus one PostgreSQL database, runnable with a single compose command. Stage 2 adds JWT authentication with role enforcement and a small React ops panel ([details below](#stage-2--admin-panel--security)). Design decisions and trade-offs live in [DESIGN.md](DESIGN.md); the security design in [SECURITY.md](SECURITY.md).
 
 ## Architecture at a glance
 
@@ -21,7 +21,7 @@ session-service :8082 --- HTTP (2s timeout) ---> station-service :8081
 
 ## Quickstart
 
-Prerequisites: Docker with the compose plugin. Java is only needed to run the tests.
+Prerequisites: Docker with the compose plugin. Java is only needed to run the tests, Node (20.19+/22.12+) only for the Stage 2 panel.
 
 ```
 docker compose up --build
@@ -36,15 +36,36 @@ Compose runs with dev defaults out of the box. To override anything (ports, DB c
 
 ## Try the flow
 
-The database is seeded with station 1 ("Kadıköy Hub"), connectors 10 and 11, and user 7 holding a 500.00 TRY wallet. The responses below are real outputs from a fresh volume (`docker compose down -v` first; on a fresh database session ids start at 100). Timestamps will differ on your run.
+The database is seeded with station 1 ("Kadıköy Hub"), connectors 10 and 11, user 7 holding a 500.00 TRY wallet, and two demo panel users (`admin`/`admin123`, `viewer`/`viewer123`). The responses below are real outputs from a fresh volume (`docker compose down -v` first; on a fresh database session ids start at 100). Timestamps and tokens will differ on your run.
 
-Start a session on connector 10 (tariff: 8.50/kWh + 2.00 start fee):
+Since Stage 2 the session endpoints require a JWT — without one the API turns you away:
 
 ```
 $ curl -s -X POST http://localhost:8082/sessions \
     -H 'Content-Type: application/json' -d '{"userId":7,"connectorId":10}'
 
-{"sessionId":100,"userId":7,"connectorId":10,"status":"ACTIVE","startedAt":"2026-07-10T16:24:50.091730095Z","tariffSnapshot":{"pricePerKwh":8.50,"startFee":2.00,"currency":"TRY"}}
+{"error":"UNAUTHORIZED","message":"Missing or invalid token"}
+```
+(HTTP 401 — so step 0 is logging in)
+
+Log in as the demo admin and capture the token:
+
+```
+$ TOKEN=$(curl -s -X POST http://localhost:8082/auth/login \
+    -H 'Content-Type: application/json' \
+    -d '{"username":"admin","password":"admin123"}' \
+    | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+```
+(the login response is `{"token":"eyJhbGciOiJIUzI1NiJ9…","role":"ADMIN","expiresAt":"2026-07-11T08:16:36.063155876Z"}` — an HS256 JWT, valid for 60 minutes; only the token is shortened here)
+
+Start a session on connector 10 (tariff: 8.50/kWh + 2.00 start fee):
+
+```
+$ curl -s -X POST http://localhost:8082/sessions \
+    -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -d '{"userId":7,"connectorId":10}'
+
+{"sessionId":100,"userId":7,"connectorId":10,"status":"ACTIVE","startedAt":"2026-07-11T07:16:36.629113335Z","tariffSnapshot":{"pricePerKwh":8.50,"startFee":2.00,"currency":"TRY"}}
 ```
 (HTTP 201 — the connector is now OCCUPIED, the tariff is stored on the session)
 
@@ -52,9 +73,10 @@ Stop it with 12.5 kWh delivered:
 
 ```
 $ curl -s -X POST http://localhost:8082/sessions/100/stop \
+    -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d '{"energyKwh":12.5}'
 
-{"sessionId":100,"status":"COMPLETED","startedAt":"2026-07-10T16:24:50.091730Z","endedAt":"2026-07-10T16:24:50.181452095Z","energyKwh":12.5,"cost":108.25,"currency":"TRY","walletBalanceAfter":391.75}
+{"sessionId":100,"status":"COMPLETED","startedAt":"2026-07-11T07:16:36.629113Z","endedAt":"2026-07-11T07:16:36.697505210Z","energyKwh":12.5,"cost":108.25,"currency":"TRY","walletBalanceAfter":391.75}
 ```
 (HTTP 200 — cost 12.5 × 8.50 + 2.00 = 108.25, wallet 500.00 − 108.25 = 391.75, connector released)
 
@@ -62,6 +84,7 @@ Stop it again — the guard rejects it, nothing is charged twice:
 
 ```
 $ curl -s -X POST http://localhost:8082/sessions/100/stop \
+    -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' -d '{"energyKwh":12.5}'
 
 {"error":"SESSION_NOT_ACTIVE","message":"Session 100 is not ACTIVE"}
@@ -72,19 +95,21 @@ The full transcript — second tariff, restart-persistence proof, and the emitte
 
 ## Endpoints
 
-| Method | Path | Service | Purpose | Error codes |
-|---|---|---|---|---|
-| GET | `/connectors/{id}` | station :8081 | Connector details incl. current tariff | 404 `CONNECTOR_NOT_FOUND` |
-| GET | `/stations/{id}/connectors` | station :8081 | All connectors of a station | 404 `STATION_NOT_FOUND` |
-| POST | `/connectors/{id}/occupy` | station :8081 | Internal — called by session-service on start | 404 `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` |
-| POST | `/connectors/{id}/release` | station :8081 | Internal — called by session-service on stop; idempotent (releasing an AVAILABLE connector is a 200 no-op) | 404 `CONNECTOR_NOT_FOUND` |
-| POST | `/sessions` | session :8082 | Start a session; snapshots the tariff onto it | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` / `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED`, 503 `DEPENDENCY_UNAVAILABLE` |
-| POST | `/sessions/{id}/stop` | session :8082 | Stop, bill from the snapshot, debit the wallet | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE` |
-| GET | `/sessions/{id}` | session :8082 | Session details / receipt | 404 `SESSION_NOT_FOUND` |
-| GET | `/users/{userId}/sessions` | session :8082 | All sessions of a user | 404 `USER_NOT_FOUND` |
-| GET | `/health` | both | Health with liveness/readiness groups (subpaths `/health/liveness`, `/health/readiness`) | — |
+| Method | Path | Service | Auth | Purpose | Error codes |
+|---|---|---|---|---|---|
+| POST | `/auth/login` | session :8082 | open | Log in; returns an HS256 JWT, the role and the expiry | 400 `VALIDATION_ERROR`, 401 `INVALID_CREDENTIALS` |
+| GET | `/connectors/{id}` | station :8081 | any role | Connector details incl. current tariff | 404 `CONNECTOR_NOT_FOUND` |
+| GET | `/stations/{id}/connectors` | station :8081 | any role | All connectors of a station | 404 `STATION_NOT_FOUND` |
+| POST | `/connectors/{id}/occupy` | station :8081 | ADMIN | Internal — called by session-service on start | 404 `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` |
+| POST | `/connectors/{id}/release` | station :8081 | ADMIN | Internal — called by session-service on stop; idempotent (releasing an AVAILABLE connector is a 200 no-op) | 404 `CONNECTOR_NOT_FOUND` |
+| POST | `/sessions` | session :8082 | ADMIN | Start a session; snapshots the tariff onto it | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` / `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED`, 503 `DEPENDENCY_UNAVAILABLE` |
+| POST | `/sessions/{id}/stop` | session :8082 | ADMIN | Stop, bill from the snapshot, debit the wallet | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE` |
+| GET | `/sessions` | session :8082 | any role | All sessions, newest first (the panel's ops list) | — |
+| GET | `/sessions/{id}` | session :8082 | any role | Session details / receipt | 404 `SESSION_NOT_FOUND` |
+| GET | `/users/{userId}/sessions` | session :8082 | any role | All sessions of a user | 404 `USER_NOT_FOUND` |
+| GET | `/health` | both | open | Health with liveness/readiness groups (subpaths `/health/liveness`, `/health/readiness`) | — |
 
-Every error uses the same body shape: `{"error":"<CODE>","message":"..."}`. Unknown paths return 404 `NOT_FOUND`, wrong HTTP methods 405 `METHOD_NOT_ALLOWED`, and unexpected failures a stack-trace-free 500 `INTERNAL_ERROR`.
+Every error uses the same body shape: `{"error":"<CODE>","message":"..."}`. Endpoints marked *any role* or *ADMIN* return 401 `UNAUTHORIZED` without a valid token and 403 `FORBIDDEN` when the token lacks the required role. Unknown paths return 404 `NOT_FOUND`, wrong HTTP methods 405 `METHOD_NOT_ALLOWED`, and unexpected failures a stack-trace-free 500 `INTERNAL_ERROR`.
 
 ## Stack
 
@@ -106,7 +131,7 @@ cd station-service && ./mvnw verify
 cd session-service && ./mvnw verify
 ```
 
-24 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503), and one real concurrency test — two parallel stops on the same session end with exactly one winner, one charge, one release.
+38 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503), one real concurrency test — two parallel stops on the same session end with exactly one winner, one charge, one release — and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
 
 ## Configuration
 
@@ -123,19 +148,44 @@ Everything is configured via environment variables; compose supplies dev default
 | `STATION_SERVICE_PORT` | `8081` | Host port for station-service |
 | `SESSION_SERVICE_PORT` | `8082` | Host port for session-service |
 | `STATION_SERVICE_URL` | `http://station-service:8081` | Base URL session-service uses to call station-service |
+| `JWT_SECRET` | dev-only value in compose | Shared HS256 signing secret, same value for both services (≥ 32 bytes); services refuse to start without one |
+| `JWT_EXPIRY_MINUTES` | `60` | Token lifetime |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Browser origins allowed by CORS (the Vite dev panel) |
 
 ## Kubernetes & CI
 
-`k8s/` holds plain manifests: a Deployment + Service for Postgres and for each app, a ConfigMap for the non-secret config (DB URL, station URL) and a placeholder Secret for DB credentials. They were validated with `kubectl apply --dry-run=client` and a server-side dry-run against a throwaway kind cluster; no long-lived cluster was run, which the case study explicitly allows. Probes use the split health groups — liveness at `/health/liveness`, readiness at `/health/readiness` — so a hung JVM is restarted while a pod that merely lost a dependency is only pulled out of traffic.
+`k8s/` holds plain manifests: a Deployment + Service for Postgres and for each app, a ConfigMap for the non-secret config (DB URL, station URL, CORS origins, token expiry) and a placeholder Secret for the DB credentials and the JWT signing secret. They were validated with a server-side dry-run against a throwaway kind cluster; no long-lived cluster was run, which the case study explicitly allows. Probes use the split health groups — liveness at `/health/liveness`, readiness at `/health/readiness` — so a hung JVM is restarted while a pod that merely lost a dependency is only pulled out of traffic.
 
 CI (GitHub Actions) runs on every push and pull request: `./mvnw verify` for both services in a matrix (Testcontainers uses the runner's Docker daemon), then builds both Docker images. Images are not pushed and nothing is deployed — deliberate, since the exercise has no registry or target environment.
+
+## Stage 2 — Admin panel & security
+
+Stage 2 was attempted in full: the JWT auth/RBAC backend, the React ops panel, and the [SECURITY.md](SECURITY.md) write-up covering authentication, the role model, token trade-offs and the audit-logging plan.
+
+With the backend up via compose, run the panel:
+
+```
+cd panel && npm ci && npm run dev
+```
+
+then open http://localhost:5173 and log in as `admin`/`admin123` or `viewer`/`viewer123` (seeded demo users). The panel is Vite + React with zero runtime dependencies beyond React itself, and it keeps the JWT in memory only — a page refresh logs you out by design (trade-off in SECURITY.md).
+
+The four screens:
+
+- **Login** — checks credentials against `POST /auth/login` and shows the backend's error inline on a wrong password.
+- **Stations** — read-only table of station 1's connectors with type, power, tariff and a color-coded AVAILABLE/OCCUPIED status.
+- **Sessions** — all sessions newest-first with status, cost and start time; click a row for its receipt.
+- **Session receipt** — every field of one session including the tariff snapshot; if the session is ACTIVE an admin gets the one write action, "Stop session" (energy input → receipt with cost and remaining wallet balance), while a viewer sees the same button disabled with a "Requires ADMIN role" tooltip — and the backend enforces the role either way.
+
+In use it reads like a plain ops console: a header with your username, role badge and the two tabs; tables with visible loading text, red error banners carrying the backend's own error messages (including a "session expired" notice that returns you to login when a token dies mid-use), and empty-state text rather than blank space. It is deliberately unstyled beyond spacing and status colors — the case study grades access control and clarity, not pixels.
 
 ## Assumptions
 
 - `energyKwh` is client-reported in the stop request — the brief's simulated meter; a real system would read it from the charge point.
 - Single currency: everything is TRY, and the wallet's currency is never compared against the tariff's.
 - Wallet balances may go negative: the energy is already physically delivered, so a stop is never rejected for insufficient funds (reasoning in [DESIGN.md](DESIGN.md)).
-- The internal occupy/release endpoints are unauthenticated in Stage 1; Stage 2 adds authentication and role checks.
+- The internal occupy/release endpoints require ADMIN since Stage 2; session-service forwards the calling admin's token on those calls, so connector changes stay attributable to a person (details in [SECURITY.md](SECURITY.md)).
+- The panel's login session is lost on a page refresh by design: the token lives in memory only, never in browser storage.
 - The seed data (station 1, connectors 10 and 11, user 7 with 500.00 TRY) is the fixed demo baseline used by the docs and tests.
 
 ## Time spent & what I'd do next
