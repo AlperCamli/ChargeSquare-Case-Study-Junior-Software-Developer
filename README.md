@@ -109,7 +109,7 @@ The full transcript — second tariff, restart-persistence proof, and the emitte
 | GET | `/stations/{id}/connectors` | station :8081 | any role | All connectors of a station | 404 `STATION_NOT_FOUND` |
 | POST | `/connectors/{id}/occupy` | station :8081 | ADMIN | Internal — called by session-service on start | 404 `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` |
 | POST | `/connectors/{id}/release` | station :8081 | ADMIN | Internal — called by session-service on stop; idempotent (releasing an AVAILABLE connector is a 200 no-op) | 404 `CONNECTOR_NOT_FOUND` |
-| POST | `/sessions` | session :8082 | ADMIN | Start a session; snapshots the tariff onto it | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` / `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED`, 503 `DEPENDENCY_UNAVAILABLE` |
+| POST | `/sessions` | session :8082 | ADMIN | Start a session; snapshots the tariff onto it; rejected while the driver's wallet is negative | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` / `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` / `INSUFFICIENT_BALANCE`, 503 `DEPENDENCY_UNAVAILABLE` |
 | POST | `/sessions/{id}/stop` | session :8082 | ADMIN | Stop, bill from the snapshot, debit the wallet; an optional `Idempotency-Key` header makes a retry replay the original receipt instead of the 409 | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE` |
 | POST | `/users/{userId}/wallet/topup` | session :8082 | ADMIN | Top up a wallet: `{"amount":100.00}` → the new balance | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` |
 | GET | `/sessions` | session :8082 | any role | All sessions, newest first (the panel's ops list) | — |
@@ -141,7 +141,7 @@ cd station-service && ./mvnw verify
 cd session-service && ./mvnw verify
 ```
 
-46 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503), the idempotent-stop matrix (same-key replay returns the original receipt, different key → 409, key reuse across sessions → 400), two real concurrency tests — parallel stops on one session end with exactly one charge and one release, whether the loser gets a 409 (no key) or the replayed receipt (same key) — the wallet top-up rules, and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
+54 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503, negative wallet balance blocks the start — and a top-up clears it), the idempotent-stop matrix (same-key replay returns the original receipt, different key → 409, key reuse across sessions → 400), two real concurrency tests — parallel stops on one session end with exactly one charge and one release, whether the loser gets a 409 (no key) or the replayed receipt (same key) — the wallet top-up rules, and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
 
 There is also one cross-service end-to-end test that runs the real compose stack (both services + Postgres, no stubs) and drives login → start → stop with an `Idempotency-Key` → replay → viewer-403, asserting on the canonical numbers. It requires Docker and `jq`, and it **destroys and recreates the compose volume**:
 
@@ -191,7 +191,7 @@ then open http://localhost:5173 and log in as `admin`/`admin123` or `viewer`/`vi
 The four screens:
 
 - **Login** — checks credentials against `POST /auth/login` and shows the backend's error inline on a wrong password.
-- **Stations** — table of station 1's connectors with type, power, tariff and a color-coded AVAILABLE/OCCUPIED status; on an AVAILABLE connector an admin can start a session inline (driver userId, defaulting to seeded driver 7), while a viewer sees the button disabled with a "Requires ADMIN role" tooltip.
+- **Stations** — table of station 1's connectors with type, power, tariff and a color-coded AVAILABLE/OCCUPIED status; on an AVAILABLE connector an admin can start a session inline (driver userId, defaulting to seeded driver 7), while a viewer sees the button disabled with a "Requires ADMIN role" tooltip. Below the table, a wallet top-up card lets an admin credit a driver's wallet (userId + amount) — the recovery path when a start is blocked with `INSUFFICIENT_BALANCE` because the driver still owes for a previous session.
 - **Sessions** — all sessions newest-first with status, cost and start time; click a row for its receipt.
 - **Session receipt** — every field of one session including the tariff snapshot; if the session is ACTIVE an admin gets the stop action (energy input → receipt with cost and remaining wallet balance), while a viewer sees the same disabled-button treatment — and the backend enforces the role either way.
 
@@ -203,7 +203,7 @@ In use it reads like a plain ops console: a header with your username, role badg
 
 - `energyKwh` is client-reported in the stop request — the brief's simulated meter; a real system would read it from the charge point.
 - Single currency: everything is TRY, and the wallet's currency is never compared against the tariff's.
-- Wallet balances may go negative: the energy is already physically delivered, so a stop is never rejected for insufficient funds (reasoning in [DESIGN.md](DESIGN.md)).
+- Wallet balances may go negative on stop: the energy is already physically delivered, so a stop is never rejected for insufficient funds. A negative balance instead blocks the user's NEXT start (409 `INSUFFICIENT_BALANCE`) until the debt is cleared by a wallet top-up (reasoning in [DESIGN.md](DESIGN.md)).
 - The internal occupy/release endpoints require ADMIN since Stage 2; session-service forwards the calling admin's token on those calls, so connector changes stay attributable to a person (details in [SECURITY.md](SECURITY.md)).
 - The panel's login session is lost on a page refresh by design: the token lives in memory only, never in browser storage.
 - The seed data (station 1, connectors 10 and 11, user 7 with 500.00 TRY) is the fixed demo baseline used by the docs and tests.
