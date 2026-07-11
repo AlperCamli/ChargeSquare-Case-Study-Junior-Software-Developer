@@ -11,6 +11,8 @@ public interface ConnectorRepository extends JpaRepository<Connector, Long> {
 
 	List<Connector> findByStationIdOrderById(Long stationId);
 
+	long countByStationId(long stationId);
+
 	// Conditional update makes occupy race-safe without pessimistic locking:
 	// of two concurrent occupies, only one finds status AVAILABLE and updates.
 	@Modifying

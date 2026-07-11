@@ -43,7 +43,7 @@ Compose runs with dev defaults out of the box. To override anything (ports, DB c
 
 ## Try the flow
 
-The database is seeded with station 1 ("Kadıköy Hub"), connectors 10 and 11, user 7 holding a 500.00 TRY wallet, and two demo panel users (`admin`/`admin123`, `viewer`/`viewer123`). The responses below are real outputs from a fresh volume (`docker compose down -v` first; on a fresh database session ids start at 100). Timestamps and tokens will differ on your run.
+The database is seeded with station 1 ("Kadıköy Hub"), connectors 10 and 11, user 7 holding a 500.00 TRY wallet, and two demo panel users (`admin`/`admin123`, `viewer`/`viewer123`). For the panel's list screens there is additive demo data on top: station 2 ("Ataşehir Depot") with connectors 12 and 13, and drivers 8 (250.00 TRY) and 9 (−75.50 TRY — seeded in debt on purpose, so the `INSUFFICIENT_BALANCE` start block and its top-up recovery can be demoed immediately). The responses below are real outputs from a fresh volume (`docker compose down -v` first; on a fresh database session ids start at 100). Timestamps and tokens will differ on your run.
 
 Since Stage 2 the session endpoints require a JWT — without one the API turns you away:
 
@@ -106,6 +106,7 @@ The full transcript — second tariff, restart-persistence proof, and the emitte
 |---|---|---|---|---|---|
 | POST | `/auth/login` | session :8082 | open | Log in; returns an HS256 JWT, the role and the expiry | 400 `VALIDATION_ERROR`, 401 `INVALID_CREDENTIALS` |
 | GET | `/connectors/{id}` | station :8081 | any role | Connector details incl. current tariff | 404 `CONNECTOR_NOT_FOUND` |
+| GET | `/stations` | station :8081 | any role | All stations with connector counts (the panel's station list) | — |
 | GET | `/stations/{id}/connectors` | station :8081 | any role | All connectors of a station | 404 `STATION_NOT_FOUND` |
 | POST | `/connectors/{id}/occupy` | station :8081 | ADMIN | Internal — called by session-service on start | 404 `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` |
 | POST | `/connectors/{id}/release` | station :8081 | ADMIN | Internal — called by session-service on stop; idempotent (releasing an AVAILABLE connector is a 200 no-op) | 404 `CONNECTOR_NOT_FOUND` |
@@ -114,6 +115,7 @@ The full transcript — second tariff, restart-persistence proof, and the emitte
 | POST | `/users/{userId}/wallet/topup` | session :8082 | ADMIN | Top up a wallet: `{"amount":100.00}` → the new balance | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` |
 | GET | `/sessions` | session :8082 | any role | All sessions, newest first (the panel's ops list) | — |
 | GET | `/sessions/{id}` | session :8082 | any role | Session details / receipt | 404 `SESSION_NOT_FOUND` |
+| GET | `/users` | session :8082 | any role | All users with wallet balances (the panel's Users tab) | — |
 | GET | `/users/{userId}/sessions` | session :8082 | any role | All sessions of a user | 404 `USER_NOT_FOUND` |
 | GET | `/health` | both | open | Health with liveness/readiness groups (subpaths `/health/liveness`, `/health/readiness`) | — |
 
@@ -141,7 +143,7 @@ cd station-service && ./mvnw verify
 cd session-service && ./mvnw verify
 ```
 
-54 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503, negative wallet balance blocks the start — and a top-up clears it), the idempotent-stop matrix (same-key replay returns the original receipt, different key → 409, key reuse across sessions → 400), two real concurrency tests — parallel stops on one session end with exactly one charge and one release, whether the loser gets a 409 (no key) or the replayed receipt (same key) — the wallet top-up rules, and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
+51 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503, negative wallet balance blocks the start — and a top-up clears it), the idempotent-stop matrix (same-key replay returns the original receipt, different key → 409, key reuse across sessions → 400), two real concurrency tests — parallel stops on one session end with exactly one charge and one release, whether the loser gets a 409 (no key) or the replayed receipt (same key) — the wallet top-up rules, the seeded list reads backing the panel (`GET /stations` with connector counts, `GET /users` with wallet balances), and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
 
 There is also one cross-service end-to-end test that runs the real compose stack (both services + Postgres, no stubs) and drives login → start → stop with an `Idempotency-Key` → replay → viewer-403, asserting on the canonical numbers. It requires Docker and `jq`, and it **destroys and recreates the compose volume**:
 
@@ -188,16 +190,20 @@ cd panel && npm ci && npm run dev
 
 then open http://localhost:5173 and log in as `admin`/`admin123` or `viewer`/`viewer123` (seeded demo users). The panel is Vite + React with zero runtime dependencies beyond React itself, and it keeps the JWT in memory only — a page refresh logs you out by design (trade-off in SECURITY.md).
 
-The four screens:
+The screens (three tabs plus two detail views):
 
 - **Login** — checks credentials against `POST /auth/login` and shows the backend's error inline on a wrong password.
-- **Stations** — table of station 1's connectors with type, power, tariff and a color-coded AVAILABLE/OCCUPIED status; on an AVAILABLE connector an admin can start a session inline (driver userId, defaulting to seeded driver 7), while a viewer sees the button disabled with a "Requires ADMIN role" tooltip. Below the table, a wallet top-up card lets an admin credit a driver's wallet (userId + amount) — the recovery path when a start is blocked with `INSUFFICIENT_BALANCE` because the driver still owes for a previous session.
-- **Sessions** — all sessions newest-first with status, cost and start time; click a row for its receipt.
+- **Stations** — list of all stations with connector counts and lifetime totals (energy delivered, cost billed — derived in the browser from the sessions list), searchable by name and sortable by total energy or cost in both directions; click a station for its detail.
+- **Station detail** — the station's connectors with type, power, tariff, a color-coded AVAILABLE/OCCUPIED status and the same per-connector lifetime totals, filterable by status and type and sortable by power or the totals; on an AVAILABLE connector an admin can start a session inline (driver userId, defaulting to seeded driver 7), while a viewer sees the button disabled with a "Requires ADMIN role" tooltip. Clicking a connector row opens that connector's session history; a "View session history" button jumps to the Sessions tab pre-filtered to the whole station.
+- **Sessions** — all sessions newest-first with status, cost, start time and a derived Station column, filterable by status, driver, connector and station, sortable by age and by cost or energy in both directions; click a row for its receipt.
 - **Session receipt** — every field of one session including the tariff snapshot; if the session is ACTIVE an admin gets the stop action (energy input → receipt with cost and remaining wallet balance), while a viewer sees the same disabled-button treatment — and the backend enforces the role either way.
+- **Users** — all drivers with their wallet balances (negatives highlighted), searchable by name, filterable to "in debt" and sortable by balance in both directions; click a user for their session history on the Sessions tab. Each row carries an inline "Add balance" action (amount input → new balance, table refreshes) — the recovery path when a start is blocked with `INSUFFICIENT_BALANCE` because the driver still owes for a previous session.
+
+Filtering and sorting run client-side over the already-fetched lists — a deliberate decision for unpaginated, tens-of-rows data (reasoning in [DESIGN.md](DESIGN.md)).
 
 The brief asks for one role-gated write action; we added start as a second so the whole start → stop flow can be driven from the panel. Alternatively, the same flow works over the raw API — the curl transcript in [Try the flow](#try-the-flow) above.
 
-In use it reads like a plain ops console: a header with your username, role badge and the two tabs; tables with visible loading text, red error banners carrying the backend's own error messages (including a "session expired" notice that returns you to login when a token dies mid-use), and empty-state text rather than blank space. It is deliberately unstyled beyond spacing and status colors — the case study grades access control and clarity, not pixels.
+In use it reads like a plain ops console: a header with your username, role badge and the three tabs; tables with visible loading text, red error banners carrying the backend's own error messages (including a "session expired" notice that returns you to login when a token dies mid-use), and empty-state text rather than blank space. It is deliberately unstyled beyond spacing and status colors — the case study grades access control and clarity, not pixels.
 
 ## Assumptions
 
@@ -206,7 +212,7 @@ In use it reads like a plain ops console: a header with your username, role badg
 - Wallet balances may go negative on stop: the energy is already physically delivered, so a stop is never rejected for insufficient funds. A negative balance instead blocks the user's NEXT start (409 `INSUFFICIENT_BALANCE`) until the debt is cleared by a wallet top-up (reasoning in [DESIGN.md](DESIGN.md)).
 - The internal occupy/release endpoints require ADMIN since Stage 2; session-service forwards the calling admin's token on those calls, so connector changes stay attributable to a person (details in [SECURITY.md](SECURITY.md)).
 - The panel's login session is lost on a page refresh by design: the token lives in memory only, never in browser storage.
-- The seed data (station 1, connectors 10 and 11, user 7 with 500.00 TRY) is the fixed demo baseline used by the docs and tests.
+- The seed data (station 1, connectors 10 and 11, user 7 with 500.00 TRY) is the fixed demo baseline used by the docs and tests. The additive panel-demo rows (station 2 with connectors 12/13, drivers 8 and 9) sit on top without touching that baseline; driver 9 starts in debt on purpose, so a start for user 9 returns 409 `INSUFFICIENT_BALANCE` until an admin tops the wallet up.
 
 ## Time spent & what I'd do next
 

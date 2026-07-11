@@ -12,9 +12,16 @@ import java.util.List;
 public class StationController {
 
 	private final ConnectorService connectorService;
+	private final StationService stationService;
 
-	public StationController(ConnectorService connectorService) {
+	public StationController(ConnectorService connectorService, StationService stationService) {
 		this.connectorService = connectorService;
+		this.stationService = stationService;
+	}
+
+	@GetMapping("/stations")
+	public List<StationResponse> getStations() {
+		return stationService.listStations();
 	}
 
 	@GetMapping("/stations/{id}/connectors")

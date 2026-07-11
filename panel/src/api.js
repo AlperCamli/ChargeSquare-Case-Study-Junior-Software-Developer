@@ -57,8 +57,10 @@ export function login(username, password) {
 export function makeApi(token, onUnauthorized) {
   const ctx = { token, onUnauthorized }
   return {
+    listStations: () => request(`${STATION_API}/stations`, ctx),
     listConnectors: (stationId) => request(`${STATION_API}/stations/${stationId}/connectors`, ctx),
     listSessions: () => request(`${SESSION_API}/sessions`, ctx),
+    listUsers: () => request(`${SESSION_API}/users`, ctx),
     getSession: (id) => request(`${SESSION_API}/sessions/${id}`, ctx),
     startSession: (userId, connectorId) =>
       request(`${SESSION_API}/sessions`, { ...ctx, method: 'POST', body: { userId, connectorId } }),

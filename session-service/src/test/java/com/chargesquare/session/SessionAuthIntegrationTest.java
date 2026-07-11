@@ -8,6 +8,7 @@ import com.chargesquare.session.session.Session;
 import com.chargesquare.session.session.SessionRepository;
 import com.chargesquare.session.session.SessionResponse;
 import com.chargesquare.session.session.StartSessionRequest;
+import com.chargesquare.session.user.UserResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -159,6 +160,34 @@ class SessionAuthIntegrationTest {
 		assertThat(ids).containsSubsequence(newerId, olderId);
 
 		ResponseEntity<ErrorResponse> noToken = restTemplate.getForEntity("/sessions", ErrorResponse.class);
+		assertThat(noToken.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+		assertThat(noToken.getBody()).isNotNull();
+		assertThat(noToken.getBody().error()).isEqualTo("UNAUTHORIZED");
+	}
+
+	// GET /users backs the panel's Users tab: read for any authenticated role,
+	// 401 without a token. Exact balances are stable because this class never
+	// mutates wallets (unlike the lifecycle test).
+	@Test
+	void listUsers_viewerTokenOk_returnsSeededUsersWithBalances_noTokenUnauthorized() {
+		ResponseEntity<UserResponse[]> list = restTemplate.exchange(
+				"/users", HttpMethod.GET, withBearer(TestTokens.viewer()), UserResponse[].class);
+
+		assertThat(list.getStatusCode()).isEqualTo(HttpStatus.OK);
+		UserResponse[] users = list.getBody();
+		assertThat(users).hasSize(3);
+		assertThat(users[0].userId()).isEqualTo(7L);
+		assertThat(users[0].name()).isEqualTo("Demo Driver");
+		assertThat(users[0].balance()).isEqualByComparingTo("500.00");
+		assertThat(users[1].userId()).isEqualTo(8L);
+		assertThat(users[1].name()).isEqualTo("Ayşe Yılmaz");
+		assertThat(users[1].balance()).isEqualByComparingTo("250.00");
+		assertThat(users[2].userId()).isEqualTo(9L);
+		assertThat(users[2].name()).isEqualTo("Mehmet Kaya");
+		assertThat(users[2].balance()).isEqualByComparingTo("-75.50");
+		assertThat(users[2].currency()).isEqualTo("TRY");
+
+		ResponseEntity<ErrorResponse> noToken = restTemplate.getForEntity("/users", ErrorResponse.class);
 		assertThat(noToken.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
 		assertThat(noToken.getBody()).isNotNull();
 		assertThat(noToken.getBody().error()).isEqualTo("UNAUTHORIZED");

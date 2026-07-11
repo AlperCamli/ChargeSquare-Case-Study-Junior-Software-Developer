@@ -38,11 +38,16 @@ button:disabled {
   cursor: not-allowed;
 }
 
-input {
+input,
+select {
   font: inherit;
   padding: 0.35rem 0.5rem;
   border: 1px solid #999;
   border-radius: 4px;
+}
+
+select {
+  background: #fff;
 }
 
 /* header + tabs */
@@ -93,6 +98,25 @@ main {
   gap: 1rem;
 }
 
+.head-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* filter/sort toolbar shared by the list screens */
+.toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.toolbar input,
+.toolbar select {
+  min-width: 8rem;
+}
+
 /* tables */
 table {
   width: 100%;
@@ -109,6 +133,12 @@ td {
 
 thead th {
   background: #f0f1f3;
+}
+
+/* numeric columns (cost, energy, balance, power): right-aligned so digits line up */
+th.num,
+td.num {
+  text-align: right;
 }
 
 tr.clickable {
@@ -136,6 +166,12 @@ table.detail th {
   font-size: 0.8rem;
   font-weight: 600;
   color: #fff;
+}
+
+/* negative wallet balance on the Users tab */
+.negative {
+  color: #a4231a;
+  font-weight: 600;
 }
 
 .status-AVAILABLE { background: #1a7f37; }
@@ -203,7 +239,8 @@ table.detail th {
 .login-form label,
 .stop-form label,
 .topup-form label,
-.start-form label {
+.start-form label,
+.toolbar label {
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
@@ -216,7 +253,7 @@ table.detail th {
   margin: 0;
 }
 
-/* inline start form inside a stations-table cell */
+/* inline row action form inside a table cell (start session, add balance) */
 .start-form {
   display: flex;
   align-items: flex-end;

@@ -4,6 +4,7 @@ import com.chargesquare.station.common.ErrorResponse;
 import com.chargesquare.station.connector.ConnectorResponse;
 import com.chargesquare.station.connector.ConnectorStatus;
 import com.chargesquare.station.connector.ConnectorStatusResponse;
+import com.chargesquare.station.station.StationResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -129,6 +130,19 @@ class StationApiIntegrationTest {
 		assertThat(releasedAgain.getStatusCode()).isEqualTo(HttpStatus.OK);
 		assertThat(releasedAgain.getBody()).isNotNull();
 		assertThat(releasedAgain.getBody().status()).isEqualTo(ConnectorStatus.AVAILABLE);
+	}
+
+	// GET /stations backs the panel's station list (Stage 2 panel v2).
+	@Test
+	void getStations_returnsBothSeededStationsWithConnectorCounts() {
+		ResponseEntity<StationResponse[]> response =
+				restTemplate.getForEntity("/stations", StationResponse[].class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+		StationResponse[] stations = response.getBody();
+		assertThat(stations).hasSize(2);
+		assertThat(stations[0]).isEqualTo(new StationResponse(1L, "Kadıköy Hub", 2));
+		assertThat(stations[1]).isEqualTo(new StationResponse(2L, "Ataşehir Depot", 2));
 	}
 
 	@Test
