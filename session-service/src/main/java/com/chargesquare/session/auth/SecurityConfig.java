@@ -35,6 +35,8 @@ public class SecurityConfig {
 				.authorizeHttpRequests(auth -> auth
 						// /health/** keeps the k8s liveness/readiness probes token-free
 						.requestMatchers("/auth/login", "/health", "/health/**").permitAll()
+						// docs are not secrets here; a real deployment might gate them
+						.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
 						.requestMatchers(HttpMethod.POST, "/sessions", "/sessions/*/stop", "/users/*/wallet/topup")
 						.hasRole("ADMIN")
 						.anyRequest().authenticated())

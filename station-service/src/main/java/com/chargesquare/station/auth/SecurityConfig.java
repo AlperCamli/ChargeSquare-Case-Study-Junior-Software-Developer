@@ -33,6 +33,8 @@ public class SecurityConfig {
 				.authorizeHttpRequests(auth -> auth
 						// /health/** keeps the k8s liveness/readiness probes token-free
 						.requestMatchers("/health", "/health/**").permitAll()
+						// docs are not secrets here; a real deployment might gate them
+						.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
 						// occupy/release is the internal service-to-service path — ADMIN only
 						.requestMatchers(HttpMethod.POST, "/connectors/*/occupy", "/connectors/*/release")
 						.hasRole("ADMIN")
