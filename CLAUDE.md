@@ -62,10 +62,13 @@ Constructor injection only; Java records for DTOs; small focused methods; packag
 - [x] 6. Infra: final Dockerfiles/compose polish, k8s manifests + ConfigMap (dry-run validated), GitHub Actions CI (build → test → docker build)
 - [x] 7. README.md + DESIGN.md (decisions, trade-offs, the two required prose paragraphs: idempotent retries, stuck-connector recovery)
 - [x] 8. Stage 2 backend: login endpoint issuing HS256 JWT, seeded ADMIN/VIEWER demo users, 401/403 enforcement on both services, protect internal occupy/release, CORS
-- [ ] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
+- [x] 9. Stage 2 panel: React+Vite, 4 screens (login, stations/connectors, sessions+receipt, role-gated admin force-stop), in-memory token, loading/error states
 - [ ] 10. SECURITY.md + auth env wiring in compose/k8s + README update
 - [ ] 11. Stretch (in order, cut anywhere): idempotent stop guard, wallet top-up endpoint, cross-service integration test, OpenAPI (~~k8s probes~~ — done in step 6 with the manifests)
 - [ ] 12. Final audit against the case study's acceptance checklist, clean-clone test, "time spent / what I'd do next" note
 
 ## Stage 2 decisions (for later sessions)
 Auth module lives inside session-service (it owns users). JWT HS256 with shared secret from env (trade-off vs RS256 noted in SECURITY.md). Role travels in the token claim. Panel keeps the token in memory only (XSS-safer; page refresh logs out — accepted and documented). Roles: VIEWER (read-only), ADMIN (+ start/stop sessions, top up wallet). Internal occupy/release additionally requires ADMIN (service-to-service). The internal path forwards the caller's bearer token (RestClient interceptor copying the Authorization header from the current request); an internal action outside a request context would need a minted service token — SECURITY.md trade-off. Panel users live in session.panel_users (separate from drivers in session.users); demo seeds admin/admin123 and viewer/viewer123 with committed BCrypt hashes.
+
+## Stage 2 panel (step 9, built)
+/panel: Vite + React (JavaScript), zero runtime deps beyond react/react-dom, no router (component-state navigation), plain CSS in src/styles.css. Base URLs default to localhost:8082/8081, overridable via VITE_SESSION_API / VITE_STATION_API (panel/.env.example). Run: `npm run dev` (port 5173 — matches the compose CORS default). Backend addition for the panel: GET /sessions on session-service — all sessions, id DESC, any authenticated role (ops list; the per-user GET /users/{id}/sessions already existed).
