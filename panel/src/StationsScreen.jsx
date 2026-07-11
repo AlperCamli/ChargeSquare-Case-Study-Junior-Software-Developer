@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 import { useAuth } from './AuthContext'
 import { useLoad } from './useLoad'
-import { tariffLine } from './format'
+import { money, tariffLine } from './format'
 
 // The demo seed has exactly one station (1, "Kadıköy Hub"), so the screen
 // reads its connectors directly instead of adding a station picker.
@@ -17,6 +17,7 @@ export default function StationsScreen() {
   const [started, setStarted] = useState(null)
 
   return (
+    <>
     <section>
       <div className="section-head">
         <h2>Station {STATION_ID} — connectors</h2>
@@ -74,6 +75,83 @@ export default function StationsScreen() {
             </tbody>
           </table>
         )
+      )}
+    </section>
+    <WalletTopUpCard isAdmin={auth.role === 'ADMIN'} api={api} />
+    </>
+  )
+}
+
+// A negative balance blocks new starts (409 INSUFFICIENT_BALANCE), so the
+// recovery action lives on the same screen as the start form.
+function WalletTopUpCard({ isAdmin, api }) {
+  const [userId, setUserId] = useState('7') // demo seed driver
+  const [amount, setAmount] = useState('')
+  const [result, setResult] = useState(null)
+  const [topUpError, setTopUpError] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  async function handleTopUp(event) {
+    event.preventDefault()
+    setSubmitting(true)
+    setTopUpError(null)
+    setResult(null)
+    try {
+      setResult(await api.topUpWallet(Number(userId), Number(amount)))
+      setAmount('')
+    } catch (err) {
+      // e.g. 404 USER_NOT_FOUND, or 400 VALIDATION_ERROR for a bad amount
+      setTopUpError(err.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <section>
+      <div className="section-head">
+        <h2>Wallet top-up</h2>
+      </div>
+
+      {result && (
+        <div className="receipt-box">
+          Wallet for user {result.userId} topped up — new balance {money(result.balance)}.
+        </div>
+      )}
+
+      {/* Same visible-but-disabled pattern as start/stop: the gating is
+          deliberate, and the backend enforces the ADMIN rule regardless. */}
+      {!isAdmin ? (
+        <button disabled title="Requires ADMIN role">Top up wallet</button>
+      ) : (
+        <form className="topup-form" onSubmit={handleTopUp}>
+          <label>
+            driver userId
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={userId}
+              onChange={(e) => setUserId(e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            amount
+            <input
+              type="number"
+              min="0.01"
+              step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              required
+            />
+          </label>
+          <button type="submit" disabled={submitting}>
+            {submitting ? 'Topping up…' : 'Top up'}
+          </button>
+          {topUpError && <div className="error-banner">{topUpError}</div>}
+        </form>
       )}
     </section>
   )

@@ -64,5 +64,7 @@ export function makeApi(token, onUnauthorized) {
       request(`${SESSION_API}/sessions`, { ...ctx, method: 'POST', body: { userId, connectorId } }),
     stopSession: (id, energyKwh) =>
       request(`${SESSION_API}/sessions/${id}/stop`, { ...ctx, method: 'POST', body: { energyKwh } }),
+    topUpWallet: (userId, amount) =>
+      request(`${SESSION_API}/users/${userId}/wallet/topup`, { ...ctx, method: 'POST', body: { amount } }),
   }
 }

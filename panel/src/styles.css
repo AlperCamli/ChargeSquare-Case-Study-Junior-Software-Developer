@@ -202,6 +202,7 @@ table.detail th {
 
 .login-form label,
 .stop-form label,
+.topup-form label,
 .start-form label {
   display: flex;
   flex-direction: column;
@@ -232,8 +233,9 @@ table.detail th {
   flex-basis: 100%;
 }
 
-/* stop form on the receipt screen */
-.stop-form {
+/* stop form on the receipt screen; the wallet top-up card shares the look */
+.stop-form,
+.topup-form {
   margin-top: 0.75rem;
   padding: 0.75rem;
   background: #fff;
