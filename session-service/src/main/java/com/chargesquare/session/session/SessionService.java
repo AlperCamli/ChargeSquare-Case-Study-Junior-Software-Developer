@@ -9,11 +9,13 @@ import com.chargesquare.session.user.UserNotFoundException;
 import com.chargesquare.session.user.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 public class SessionService {
@@ -66,13 +68,27 @@ public class SessionService {
 		}
 	}
 
-	public SessionResponse stop(long sessionId, StopSessionRequest request) {
+	public SessionResponse stop(long sessionId, StopSessionRequest request, String idempotencyKey) {
+		validateIdempotencyKey(idempotencyKey);
 		if (!sessionRepository.existsById(sessionId)) {
 			throw new SessionNotFoundException(sessionId);
 		}
 
-		SessionSettlementService.Settlement settlement =
-				settlementService.completeAndSettle(sessionId, request.energyKwh());
+		SessionSettlementService.Settlement settlement;
+		try {
+			settlement = settlementService.completeAndSettle(sessionId, request.energyKwh(), idempotencyKey);
+		} catch (SessionNotActiveException notActive) {
+			// The conditional UPDATE matched no ACTIVE row. If the session completed
+			// under the SAME key, this is a retry of a stop that already succeeded —
+			// return the stored receipt instead of the 409. This also covers the race
+			// path: the loser's UPDATE only returns 0 rows after the winner committed,
+			// so the stored key is already visible here.
+			return replayReceipt(sessionId, idempotencyKey).orElseThrow(() -> notActive);
+		} catch (DataIntegrityViolationException duplicateKey) {
+			// The partial unique index rejected the key: it was already used by a
+			// DIFFERENT session, so this is client misuse, not a lost response.
+			throw new InvalidIdempotencyKeyException("Idempotency-Key already used by another session");
+		}
 		Session session = settlement.session();
 
 		// Release runs AFTER the settlement transaction commits, deliberately outside it:
@@ -115,6 +131,27 @@ public class SessionService {
 		return sessionRepository.findByUserIdOrderById(userId).stream()
 				.map(SessionResponse::of)
 				.toList();
+	}
+
+	private void validateIdempotencyKey(String idempotencyKey) {
+		if (idempotencyKey != null && (idempotencyKey.isBlank() || idempotencyKey.length() > 100)) {
+			throw new InvalidIdempotencyKeyException("Idempotency-Key must be non-blank and at most 100 characters");
+		}
+	}
+
+	// A different actor's retry must not receive someone else's receipt as its own
+	// operation, so only a COMPLETED session whose stored key matches replays.
+	private Optional<SessionResponse> replayReceipt(long sessionId, String idempotencyKey) {
+		if (idempotencyKey == null) {
+			return Optional.empty();
+		}
+		return sessionRepository.findById(sessionId)
+				.filter(session -> session.getStatus() == SessionStatus.COMPLETED)
+				.filter(session -> idempotencyKey.equals(session.getIdempotencyKey()))
+				.map(session -> {
+					log.info("idempotent replay: session {}", sessionId);
+					return SessionResponse.receipt(session, session.getWalletBalanceAfter());
+				});
 	}
 
 	private void releaseBestEffort(long connectorId) {

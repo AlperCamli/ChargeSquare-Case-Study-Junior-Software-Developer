@@ -403,6 +403,172 @@ class SessionLifecycleIntegrationTest {
 		stationServer.verify();
 	}
 
+	// --- idempotent stop (stretch): Idempotency-Key header ---
+
+	@Test
+	void stopSession_sameIdempotencyKeyRetry_replaysOriginalReceiptWithoutSecondDebit() {
+		expectStartCallsOnConnector10();
+		// exactly ONE release expectation: the replay must not touch the station
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		ResponseEntity<SessionResponse> first = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "retry-key-1"), SessionResponse.class);
+		ResponseEntity<SessionResponse> replay = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "retry-key-1"), SessionResponse.class);
+
+		assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(replay.getStatusCode()).isEqualTo(HttpStatus.OK);
+		SessionResponse original = first.getBody();
+		SessionResponse replayed = replay.getBody();
+		assertThat(original).isNotNull();
+		assertThat(replayed).isNotNull();
+		assertThat(replayed.sessionId()).isEqualTo(original.sessionId());
+		assertThat(replayed.status()).isEqualTo(SessionStatus.COMPLETED);
+		assertThat(replayed.startedAt()).isEqualTo(original.startedAt());
+		assertThat(replayed.endedAt()).isEqualTo(original.endedAt());
+		assertThat(replayed.energyKwh()).isEqualByComparingTo(original.energyKwh());
+		assertThat(replayed.cost()).isEqualByComparingTo("108.25");
+		assertThat(replayed.currency()).isEqualTo("TRY");
+		assertThat(replayed.walletBalanceAfter()).isEqualByComparingTo("391.75");
+		// the replay did not debit again
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+	}
+
+	@Test
+	void stopSession_differentIdempotencyKeyOnCompletedSession_conflict() {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		ResponseEntity<SessionResponse> first = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "actor-a-key"), SessionResponse.class);
+		assertThat(first.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+		// a different actor's retry must not receive someone else's receipt
+		ResponseEntity<ErrorResponse> other = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "actor-b-key"), ErrorResponse.class);
+
+		assertThat(other.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(other.getBody()).isNotNull();
+		assertThat(other.getBody().error()).isEqualTo("SESSION_NOT_ACTIVE");
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+	}
+
+	// regression pin for the pre-key behavior: a session completed WITHOUT a key
+	// never replays, even when the retry carries one
+	@Test
+	void stopSession_keyedRetryAfterKeylessStop_conflict() {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		ResponseEntity<SessionResponse> keyless = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				new StopSessionRequest(new BigDecimal("12.5")), SessionResponse.class);
+		assertThat(keyless.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+		ResponseEntity<ErrorResponse> keyedRetry = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "late-key"), ErrorResponse.class);
+
+		assertThat(keyedRetry.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(keyedRetry.getBody()).isNotNull();
+		assertThat(keyedRetry.getBody().error()).isEqualTo("SESSION_NOT_ACTIVE");
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+	}
+
+	@Test
+	void stopSession_blankOrOverlongIdempotencyKey_validationErrorNoStateChange() {
+		expectStartCallsOnConnector10();
+		long sessionId = postStartSession();
+
+		ResponseEntity<ErrorResponse> blank = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "   "), ErrorResponse.class);
+		ResponseEntity<ErrorResponse> overlong = restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "k".repeat(101)), ErrorResponse.class);
+
+		assertThat(blank.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(blank.getBody()).isNotNull();
+		assertThat(blank.getBody().error()).isEqualTo("VALIDATION_ERROR");
+		assertThat(overlong.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(overlong.getBody()).isNotNull();
+		assertThat(overlong.getBody().error()).isEqualTo("VALIDATION_ERROR");
+
+		assertThat(sessionRepository.findById(sessionId).orElseThrow().getStatus())
+				.isEqualTo(SessionStatus.ACTIVE);
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("500.00");
+	}
+
+	// the unique index catches a key REUSED for a different session — 400, and the
+	// second session's stop rolls back cleanly instead of surfacing a raw 500
+	@Test
+	void stopSession_keyReusedAcrossSessions_validationErrorNoStateChange() {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		expectStartCallsOnConnector10();
+
+		long firstSession = postStartSession();
+		ResponseEntity<SessionResponse> firstStop = restTemplate.postForEntity("/sessions/" + firstSession + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "shared-key"), SessionResponse.class);
+		assertThat(firstStop.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+		long secondSession = postStartSession();
+		ResponseEntity<ErrorResponse> reused = restTemplate.postForEntity("/sessions/" + secondSession + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", "shared-key"), ErrorResponse.class);
+
+		assertThat(reused.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+		assertThat(reused.getBody()).isNotNull();
+		assertThat(reused.getBody().error()).isEqualTo("VALIDATION_ERROR");
+		assertThat(sessionRepository.findById(secondSession).orElseThrow().getStatus())
+				.isEqualTo(SessionStatus.ACTIVE);
+		// only the first session was charged
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+	}
+
+	// Same-key concurrency: of two racing stops one settles and one replays — the
+	// client gets two identical 200s and the wallet is debited exactly once.
+	@Test
+	void stopSession_concurrentSameKeyStops_twoReceiptsOneDebitOneRelease() throws Exception {
+		expectStartCallsOnConnector10();
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
+		long sessionId = postStartSession();
+
+		ExecutorService executor = Executors.newFixedThreadPool(2);
+		CountDownLatch startGate = new CountDownLatch(1);
+		Callable<ResponseEntity<SessionResponse>> stopCall = () -> {
+			startGate.await();
+			return restTemplate.postForEntity("/sessions/" + sessionId + "/stop",
+					jsonEntityWithKey("{\"energyKwh\":12.5}", "race-key"), SessionResponse.class);
+		};
+		List<ResponseEntity<SessionResponse>> responses;
+		try {
+			Future<ResponseEntity<SessionResponse>> first = executor.submit(stopCall);
+			Future<ResponseEntity<SessionResponse>> second = executor.submit(stopCall);
+			startGate.countDown();
+			responses = List.of(first.get(), second.get());
+		} finally {
+			executor.shutdown();
+		}
+
+		assertThat(responses).allSatisfy(response -> {
+			assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+			SessionResponse body = response.getBody();
+			assertThat(body).isNotNull();
+			assertThat(body.status()).isEqualTo(SessionStatus.COMPLETED);
+			assertThat(body.cost()).isEqualByComparingTo("108.25");
+			assertThat(body.walletBalanceAfter()).isEqualByComparingTo("391.75");
+		});
+
+		// wallet debited exactly once
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+		// exactly one release call: the single expectation above must be satisfied by now
+		stationServer.verify();
+	}
+
 	// --- reads ---
 
 	@Test
@@ -451,6 +617,13 @@ class SessionLifecycleIntegrationTest {
 	private HttpEntity<String> jsonEntity(String body) {
 		HttpHeaders headers = new HttpHeaders();
 		headers.setContentType(MediaType.APPLICATION_JSON);
+		return new HttpEntity<>(body, headers);
+	}
+
+	private HttpEntity<String> jsonEntityWithKey(String body, String idempotencyKey) {
+		HttpHeaders headers = new HttpHeaders();
+		headers.setContentType(MediaType.APPLICATION_JSON);
+		headers.set("Idempotency-Key", idempotencyKey);
 		return new HttpEntity<>(body, headers);
 	}
 }

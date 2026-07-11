@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -27,8 +28,10 @@ public class SessionController {
 	}
 
 	@PostMapping("/sessions/{id}/stop")
-	public SessionResponse stop(@PathVariable long id, @Valid @RequestBody StopSessionRequest request) {
-		return sessionService.stop(id, request);
+	public SessionResponse stop(@PathVariable long id,
+			@RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
+			@Valid @RequestBody StopSessionRequest request) {
+		return sessionService.stop(id, request, idempotencyKey);
 	}
 
 	@GetMapping("/sessions")

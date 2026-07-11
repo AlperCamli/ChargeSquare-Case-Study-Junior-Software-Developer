@@ -49,6 +49,12 @@ public class Session {
 	@Column(name = "tariff_currency")
 	private String tariffCurrency;
 
+	@Column(name = "idempotency_key")
+	private String idempotencyKey;
+
+	@Column(name = "wallet_balance_after")
+	private BigDecimal walletBalanceAfter;
+
 	protected Session() {
 		// for JPA
 	}
@@ -71,6 +77,13 @@ public class Session {
 		this.endedAt = endedAt;
 		this.energyKwh = energyKwh;
 		this.cost = cost;
+	}
+
+	// Stored so a retried stop carrying the same key can be answered with the
+	// original receipt without re-reading the wallet (which may have moved since).
+	public void recordSettlement(String idempotencyKey, BigDecimal walletBalanceAfter) {
+		this.idempotencyKey = idempotencyKey;
+		this.walletBalanceAfter = walletBalanceAfter;
 	}
 
 	public Long getId() {
@@ -115,5 +128,13 @@ public class Session {
 
 	public String getTariffCurrency() {
 		return tariffCurrency;
+	}
+
+	public String getIdempotencyKey() {
+		return idempotencyKey;
+	}
+
+	public BigDecimal getWalletBalanceAfter() {
+		return walletBalanceAfter;
 	}
 }
