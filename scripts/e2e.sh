@@ -94,6 +94,33 @@ assert_eq "$(normalize "$BODY")" "$FIRST_RECEIPT" "replay receipt identical"
 call GET "$STATION_URL/connectors/10"
 assert_eq "$(jq -r .status <<<"$BODY")" AVAILABLE "connector 10 after stop"
 
+# drive the wallet negative: a stop is never rejected (energy already delivered)
+call POST "$SESSION_URL/sessions" '{"userId":7,"connectorId":10}'
+assert_eq "$STATUS" 201 "debt-setup start status"
+DEBT_SESSION=$(jq -r .sessionId <<<"$BODY")
+call POST "$SESSION_URL/sessions/$DEBT_SESSION/stop" '{"energyKwh":100}'
+assert_eq "$STATUS" 200 "debt-setup stop status"
+assert_eq "$(jq -r .walletBalanceAfter <<<"$BODY")" -460.25 "wallet went negative"
+
+# a negative balance blocks the next start until the debt is paid
+call POST "$SESSION_URL/sessions" '{"userId":7,"connectorId":10}'
+assert_eq "$STATUS" 409 "start blocked while in debt"
+assert_eq "$(jq -r .error <<<"$BODY")" INSUFFICIENT_BALANCE "blocked start error code"
+
+call GET "$STATION_URL/connectors/10"
+assert_eq "$(jq -r .status <<<"$BODY")" AVAILABLE "connector untouched by blocked start"
+
+# admin tops the wallet up, then the retried start succeeds
+call POST "$SESSION_URL/users/7/wallet/topup" '{"amount":500.00}'
+assert_eq "$STATUS" 200 "top-up status"
+assert_eq "$(jq -r .balance <<<"$BODY")" 39.75 "balance after top-up"
+
+call POST "$SESSION_URL/sessions" '{"userId":7,"connectorId":10}'
+assert_eq "$STATUS" 201 "start after top-up"
+RETRY_SESSION=$(jq -r .sessionId <<<"$BODY")
+call POST "$SESSION_URL/sessions/$RETRY_SESSION/stop" '{"energyKwh":1}'
+assert_eq "$STATUS" 200 "cleanup stop status"
+
 # a viewer must not be able to drive the internal occupy path
 TOKEN=$(login viewer viewer123)
 { [ -n "$TOKEN" ] && [ "$TOKEN" != "null" ]; } || fail "viewer login returned no token"
@@ -101,4 +128,4 @@ call POST "$STATION_URL/connectors/10/occupy" '{}'
 assert_eq "$STATUS" 403 "viewer occupy attempt"
 
 docker compose down -v >/dev/null
-echo "e2e PASSED: start -> stop billed 108.25, replay returned the original receipt, connector released, viewer blocked"
+echo "e2e PASSED: start -> stop billed 108.25, replay returned the original receipt, connector released, negative balance blocked the start until top-up, viewer blocked"

@@ -222,6 +222,62 @@ class SessionLifecycleIntegrationTest {
 		// tearDown's stationServer.verify() proves no station call was made
 	}
 
+	// Debt gate: a strictly negative balance blocks new starts until the wallet
+	// is topped up. The guard runs before any station call, so a rejected start
+	// never touches the connector.
+	@Test
+	void startSession_negativeBalance_insufficientBalanceNoStationCallNoSessionRow() {
+		jdbcTemplate.update("UPDATE session.wallets SET balance = -58.25 WHERE user_id = 7");
+		long sessionsBefore = sessionRepository.count();
+
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 10L), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("INSUFFICIENT_BALANCE");
+		assertThat(response.getBody().message()).contains("pay your debt");
+		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
+		// tearDown's stationServer.verify() proves the connector was never touched
+	}
+
+	// Zero is not negative: a fully drained wallet may still start.
+	@Test
+	void startSession_zeroBalance_starts() {
+		jdbcTemplate.update("UPDATE session.wallets SET balance = 0.00 WHERE user_id = 7");
+		expectStartCallsOnConnector10();
+
+		ResponseEntity<SessionResponse> response =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 10L), SessionResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+	}
+
+	// Recovery path: blocked start → top-up clears the debt → the retry succeeds.
+	@Test
+	void startSession_afterTopUpClearsDebt_succeeds() {
+		jdbcTemplate.update("UPDATE session.wallets SET balance = -58.25 WHERE user_id = 7");
+
+		ResponseEntity<ErrorResponse> blocked =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 10L), ErrorResponse.class);
+		assertThat(blocked.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+		assertThat(blocked.getBody()).isNotNull();
+		assertThat(blocked.getBody().error()).isEqualTo("INSUFFICIENT_BALANCE");
+
+		ResponseEntity<TopUpResponse> topUp = restTemplate.postForEntity(
+				"/users/7/wallet/topup", jsonEntity("{\"amount\":100.00}"), TopUpResponse.class);
+		assertThat(topUp.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(topUp.getBody()).isNotNull();
+		assertThat(topUp.getBody().balance()).isEqualByComparingTo("41.75");
+
+		expectStartCallsOnConnector10();
+		ResponseEntity<SessionResponse> retried =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 10L), SessionResponse.class);
+		assertThat(retried.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+		assertThat(retried.getBody()).isNotNull();
+		assertThat(retried.getBody().status()).isEqualTo(SessionStatus.ACTIVE);
+	}
+
 	@Test
 	void startSession_malformedJsonBody_validationError() {
 		ResponseEntity<ErrorResponse> response =
