@@ -319,7 +319,22 @@ class SessionLifecycleIntegrationTest {
 		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
 		assertThat(response.getBody()).isNotNull();
 		assertThat(response.getBody().error()).isEqualTo("DEPENDENCY_UNAVAILABLE");
-		assertThat(response.getBody().message()).isEqualTo("Station Service is unreachable");
+		assertThat(response.getBody().message()).isEqualTo("Station Service is unavailable");
+		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
+	}
+
+	@Test
+	void startSession_stationServerError_dependencyUnavailableAndNoSessionRow() {
+		long sessionsBefore = sessionRepository.count();
+		stationServer.expect(requestTo(CONNECTOR_10_URL)).andExpect(method(HttpMethod.GET))
+				.andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+
+		ResponseEntity<ErrorResponse> response =
+				restTemplate.postForEntity("/sessions", new StartSessionRequest(7L, 10L), ErrorResponse.class);
+
+		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+		assertThat(response.getBody()).isNotNull();
+		assertThat(response.getBody().error()).isEqualTo("DEPENDENCY_UNAVAILABLE");
 		assertThat(sessionRepository.count()).isEqualTo(sessionsBefore);
 	}
 
@@ -419,24 +434,39 @@ class SessionLifecycleIntegrationTest {
 		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("-352.00");
 	}
 
-	// Documented trade-off: a failed release never fails the stop — billing and
-	// session state stay correct; the stuck-OCCUPIED connector is the DESIGN.md scenario.
+	// A release failure is visible as 503 and remains durably pending. Retrying the
+	// same idempotent stop repairs the connector without a second wallet debit.
 	@Test
-	void stopSession_releaseFailure_stopStillSucceeds() {
+	void stopSession_releaseFailure_returns503AndSameKeyRetryRepairsWithoutSecondDebit() {
 		expectStartCallsOnConnector10();
 		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
 				.andRespond(withException(new SocketTimeoutException("simulated release failure")));
+		stationServer.expect(requestTo(RELEASE_10_URL)).andExpect(method(HttpMethod.POST))
+				.andRespond(withSuccess("{\"connectorId\":10,\"status\":\"AVAILABLE\"}", MediaType.APPLICATION_JSON));
 		long sessionId = postStartSession();
+		String key = "release-retry-" + sessionId;
 
-		ResponseEntity<SessionResponse> response = restTemplate.postForEntity(
-				"/sessions/" + sessionId + "/stop", new StopSessionRequest(new BigDecimal("12.5")),
-				SessionResponse.class);
+		ResponseEntity<ErrorResponse> failed = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", key), ErrorResponse.class);
 
-		assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-		assertThat(response.getBody()).isNotNull();
-		assertThat(response.getBody().walletBalanceAfter()).isEqualByComparingTo("391.75");
-		assertThat(sessionRepository.findById(sessionId).orElseThrow().getStatus())
-				.isEqualTo(SessionStatus.COMPLETED);
+		assertThat(failed.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+		assertThat(failed.getBody()).isNotNull();
+		assertThat(failed.getBody().error()).isEqualTo("DEPENDENCY_UNAVAILABLE");
+		Session pending = sessionRepository.findById(sessionId).orElseThrow();
+		assertThat(pending.getStatus()).isEqualTo(SessionStatus.COMPLETED);
+		assertThat(pending.isConnectorReleasePending()).isTrue();
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
+
+		ResponseEntity<SessionResponse> retried = restTemplate.postForEntity(
+				"/sessions/" + sessionId + "/stop",
+				jsonEntityWithKey("{\"energyKwh\":12.5}", key), SessionResponse.class);
+
+		assertThat(retried.getStatusCode()).isEqualTo(HttpStatus.OK);
+		assertThat(retried.getBody()).isNotNull();
+		assertThat(retried.getBody().walletBalanceAfter()).isEqualByComparingTo("391.75");
+		assertThat(sessionRepository.findById(sessionId).orElseThrow().isConnectorReleasePending()).isFalse();
+		assertThat(walletRepository.findById(7L).orElseThrow().getBalance()).isEqualByComparingTo("391.75");
 	}
 
 	// Proves the stop-twice guard under CONCURRENCY, not just sequentially: two stop

@@ -39,6 +39,18 @@ class StationApiIntegrationTest {
 	@DynamicPropertySource
 	static void jwtSecret(DynamicPropertyRegistry registry) {
 		registry.add("security.jwt.secret", () -> TestTokens.SECRET);
+		registerTariffProperties(registry);
+	}
+
+	private static void registerTariffProperties(DynamicPropertyRegistry registry) {
+		// Deliberately differ from the documented local values so this context proves
+		// the seed tariff is sourced from configuration rather than hardcoded SQL.
+		registry.add("TARIFF_5_PRICE_PER_KWH", () -> "9.25");
+		registry.add("TARIFF_5_START_FEE", () -> "1.75");
+		registry.add("TARIFF_5_CURRENCY", () -> "EUR");
+		registry.add("TARIFF_6_PRICE_PER_KWH", () -> "5.75");
+		registry.add("TARIFF_6_START_FEE", () -> "0.00");
+		registry.add("TARIFF_6_CURRENCY", () -> "TRY");
 	}
 
 	@Autowired
@@ -54,7 +66,7 @@ class StationApiIntegrationTest {
 	}
 
 	@Test
-	void getConnector_returnsSeededConnectorWithTariffSnapshotFields() {
+	void getConnector_returnsConfiguredSeedTariff() {
 		ResponseEntity<ConnectorResponse> response =
 				restTemplate.getForEntity("/connectors/10", ConnectorResponse.class);
 
@@ -67,9 +79,9 @@ class StationApiIntegrationTest {
 		assertThat(body.powerKw()).isEqualByComparingTo("60");
 		assertThat(body.status()).isEqualTo(ConnectorStatus.AVAILABLE);
 		assertThat(body.tariff().tariffId()).isEqualTo(5L);
-		assertThat(body.tariff().pricePerKwh()).isEqualByComparingTo("8.50");
-		assertThat(body.tariff().startFee()).isEqualByComparingTo("2.00");
-		assertThat(body.tariff().currency()).isEqualTo("TRY");
+		assertThat(body.tariff().pricePerKwh()).isEqualByComparingTo("9.25");
+		assertThat(body.tariff().startFee()).isEqualByComparingTo("1.75");
+		assertThat(body.tariff().currency()).isEqualTo("EUR");
 	}
 
 	@Test

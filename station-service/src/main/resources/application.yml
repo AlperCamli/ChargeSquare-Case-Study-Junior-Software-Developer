@@ -5,9 +5,9 @@ spring:
   application:
     name: station-service
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/chargesquare}
-    username: ${DB_USER:chargesquare}
-    password: ${DB_PASSWORD:chargesquare}
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
   jpa:
     hibernate:
       ddl-auto: validate
@@ -21,6 +21,13 @@ spring:
       - station
     create-schemas: true
     default-schema: station
+    placeholders:
+      tariff_5_price_per_kwh: ${TARIFF_5_PRICE_PER_KWH}
+      tariff_5_start_fee: ${TARIFF_5_START_FEE}
+      tariff_5_currency: ${TARIFF_5_CURRENCY}
+      tariff_6_price_per_kwh: ${TARIFF_6_PRICE_PER_KWH}
+      tariff_6_start_fee: ${TARIFF_6_START_FEE}
+      tariff_6_currency: ${TARIFF_6_CURRENCY}
 
 security:
   jwt:

@@ -30,16 +30,19 @@ public class SessionService {
 	private final StationClient stationClient;
 	private final WalletService walletService;
 	private final SessionSettlementService settlementService;
+	private final SessionReleaseService releaseService;
 	private final SessionCompletedEventLogger eventLogger;
 
 	public SessionService(SessionRepository sessionRepository, UserRepository userRepository,
 			StationClient stationClient, WalletService walletService,
-			SessionSettlementService settlementService, SessionCompletedEventLogger eventLogger) {
+			SessionSettlementService settlementService, SessionReleaseService releaseService,
+			SessionCompletedEventLogger eventLogger) {
 		this.sessionRepository = sessionRepository;
 		this.userRepository = userRepository;
 		this.stationClient = stationClient;
 		this.walletService = walletService;
 		this.settlementService = settlementService;
+		this.releaseService = releaseService;
 		this.eventLogger = eventLogger;
 	}
 
@@ -104,7 +107,7 @@ public class SessionService {
 			// return the stored receipt instead of the 409. This also covers the race
 			// path: the loser's UPDATE only returns 0 rows after the winner committed,
 			// so the stored key is already visible here.
-			return replayReceipt(sessionId, idempotencyKey).orElseThrow(() -> notActive);
+			return repairPendingReleaseAndReplay(sessionId, idempotencyKey).orElseThrow(() -> notActive);
 		} catch (DataIntegrityViolationException duplicateKey) {
 			// The partial unique index rejected the key: it was already used by a
 			// DIFFERENT session, so this is client misuse, not a lost response.
@@ -112,20 +115,13 @@ public class SessionService {
 		}
 		Session session = settlement.session();
 
-		// Release runs AFTER the settlement transaction commits, deliberately outside it:
-		// (1) an HTTP call inside a DB transaction would hold the connection hostage to
-		// network latency; (2) if release fails, money and session state are still correct
-		// and consistent — the connector is stuck OCCUPIED, which is exactly the documented
-		// stuck-connector scenario (DESIGN.md).
-		try {
-			stationClient.release(session.getConnectorId());
-		} catch (RuntimeException ex) {
-			log.error("failed to release connector {} after session {} completed",
-					session.getConnectorId(), sessionId, ex);
-		}
-
 		log.info("session stopped {}, charged {}", sessionId, session.getCost());
 		eventLogger.logCompleted(session);
+
+		// Release runs after settlement commits, isolating the billing transaction from
+		// network failure. The cleanup service uses its own short transaction and row
+		// lock; failure returns 503 and a later stop retries the pending cleanup.
+		releaseConnector(session);
 		return SessionResponse.receipt(session, settlement.walletBalanceAfter());
 	}
 
@@ -160,19 +156,36 @@ public class SessionService {
 		}
 	}
 
-	// A different actor's retry must not receive someone else's receipt as its own
-	// operation, so only a COMPLETED session whose stored key matches replays.
-	private Optional<SessionResponse> replayReceipt(long sessionId, String idempotencyKey) {
-		if (idempotencyKey == null) {
+	// A retry of a completed stop first repairs any pending connector cleanup. A
+	// matching key then receives the original receipt; a missing/different key still
+	// gets SESSION_NOT_ACTIVE after cleanup, preserving the ordinary stop-twice guard.
+	private Optional<SessionResponse> repairPendingReleaseAndReplay(long sessionId, String idempotencyKey) {
+		Optional<Session> completed = sessionRepository.findById(sessionId)
+				.filter(session -> session.getStatus() == SessionStatus.COMPLETED);
+		if (completed.isEmpty()) {
 			return Optional.empty();
 		}
-		return sessionRepository.findById(sessionId)
-				.filter(session -> session.getStatus() == SessionStatus.COMPLETED)
-				.filter(session -> idempotencyKey.equals(session.getIdempotencyKey()))
-				.map(session -> {
-					log.info("idempotent replay: session {}", sessionId);
-					return SessionResponse.receipt(session, session.getWalletBalanceAfter());
-				});
+
+		Session session = completed.get();
+		if (session.isConnectorReleasePending()) {
+			releaseConnector(session);
+		}
+		if (idempotencyKey == null || !idempotencyKey.equals(session.getIdempotencyKey())) {
+			return Optional.empty();
+		}
+
+		log.info("idempotent replay: session {}", sessionId);
+		return Optional.of(SessionResponse.receipt(session, session.getWalletBalanceAfter()));
+	}
+
+	private void releaseConnector(Session session) {
+		try {
+			releaseService.releaseIfPending(session.getId());
+		} catch (RuntimeException ex) {
+			log.error("failed to release connector {} after session {} completed; cleanup remains pending",
+					session.getConnectorId(), session.getId(), ex);
+			throw ex;
+		}
 	}
 
 	private void releaseBestEffort(long connectorId) {

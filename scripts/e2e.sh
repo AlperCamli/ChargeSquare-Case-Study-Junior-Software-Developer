@@ -8,6 +8,27 @@ cd "$(dirname "$0")/.."
 SESSION_URL=${SESSION_URL:-http://localhost:8082}
 STATION_URL=${STATION_URL:-http://localhost:8081}
 
+command -v openssl >/dev/null 2>&1 || { echo "e2e requires openssl" >&2; exit 1; }
+
+# Compose has no committed credential defaults. Generate isolated test values
+# at runtime unless the caller deliberately supplied their own.
+POSTGRES_USER=${POSTGRES_USER:-chargesquare_e2e}
+POSTGRES_DB=${POSTGRES_DB:-chargesquare_e2e}
+POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-$(openssl rand -hex 24)}
+DB_URL=${DB_URL:-jdbc:postgresql://postgres:5432/$POSTGRES_DB}
+DB_USER=${DB_USER:-$POSTGRES_USER}
+DB_PASSWORD=${DB_PASSWORD:-$POSTGRES_PASSWORD}
+JWT_SECRET=${JWT_SECRET:-$(openssl rand -hex 32)}
+TARIFF_5_PRICE_PER_KWH=${TARIFF_5_PRICE_PER_KWH:-8.50}
+TARIFF_5_START_FEE=${TARIFF_5_START_FEE:-2.00}
+TARIFF_5_CURRENCY=${TARIFF_5_CURRENCY:-TRY}
+TARIFF_6_PRICE_PER_KWH=${TARIFF_6_PRICE_PER_KWH:-5.75}
+TARIFF_6_START_FEE=${TARIFF_6_START_FEE:-0.00}
+TARIFF_6_CURRENCY=${TARIFF_6_CURRENCY:-TRY}
+export POSTGRES_USER POSTGRES_DB POSTGRES_PASSWORD DB_URL DB_USER DB_PASSWORD JWT_SECRET
+export TARIFF_5_PRICE_PER_KWH TARIFF_5_START_FEE TARIFF_5_CURRENCY
+export TARIFF_6_PRICE_PER_KWH TARIFF_6_START_FEE TARIFF_6_CURRENCY
+
 command -v jq >/dev/null 2>&1 || { echo "e2e requires jq" >&2; exit 1; }
 
 fail() {

@@ -55,6 +55,9 @@ public class Session {
 	@Column(name = "wallet_balance_after")
 	private BigDecimal walletBalanceAfter;
 
+	@Column(name = "connector_release_pending", nullable = false)
+	private boolean connectorReleasePending;
+
 	protected Session() {
 		// for JPA
 	}
@@ -84,6 +87,7 @@ public class Session {
 	public void recordSettlement(String idempotencyKey, BigDecimal walletBalanceAfter) {
 		this.idempotencyKey = idempotencyKey;
 		this.walletBalanceAfter = walletBalanceAfter;
+		this.connectorReleasePending = true;
 	}
 
 	public Long getId() {
@@ -136,5 +140,13 @@ public class Session {
 
 	public BigDecimal getWalletBalanceAfter() {
 		return walletBalanceAfter;
+	}
+
+	public boolean isConnectorReleasePending() {
+		return connectorReleasePending;
+	}
+
+	public void markConnectorReleased() {
+		this.connectorReleasePending = false;
 	}
 }

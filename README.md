@@ -28,10 +28,10 @@ session-service :8082 --- HTTP (2s timeout) ---> station-service :8081
 
 ## Quickstart
 
-Prerequisites: Docker with the compose plugin. Java is only needed to run the tests, Node (20.19+/22.12+) only for the Stage 2 panel.
+Prerequisites: Docker with the compose plugin and OpenSSL for generated local credentials. Java is only needed to run the tests, Node (20.19+/22.12+) only for the Stage 2 panel.
 
 ```
-docker compose up --build
+./scripts/dev-up.sh
 ```
 
 Wait for the health checks (the first build takes a few minutes), then check:
@@ -39,7 +39,7 @@ Wait for the health checks (the first build takes a few minutes), then check:
 - station-service: http://localhost:8081/health
 - session-service: http://localhost:8082/health
 
-Compose runs with dev defaults out of the box. To override anything (ports, DB credentials), copy `.env.example` to `.env` and edit it.
+The helper creates a private, gitignored `.env` with random local DB and JWT credentials on first run, then starts compose. For manual setup, copy `.env.example` to `.env`, replace every credential placeholder, and run `docker compose up --build`; compose intentionally has no committed credential defaults.
 
 ## Try the flow
 
@@ -111,7 +111,7 @@ The full transcript — second tariff, restart-persistence proof, and the emitte
 | POST | `/connectors/{id}/occupy` | station :8081 | ADMIN | Internal — called by session-service on start | 404 `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` |
 | POST | `/connectors/{id}/release` | station :8081 | ADMIN | Internal — called by session-service on stop; idempotent (releasing an AVAILABLE connector is a 200 no-op) | 404 `CONNECTOR_NOT_FOUND` |
 | POST | `/sessions` | session :8082 | ADMIN | Start a session; snapshots the tariff onto it; rejected while the driver's wallet is negative | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` / `CONNECTOR_NOT_FOUND`, 409 `CONNECTOR_OCCUPIED` / `INSUFFICIENT_BALANCE`, 503 `DEPENDENCY_UNAVAILABLE` |
-| POST | `/sessions/{id}/stop` | session :8082 | ADMIN | Stop, bill from the snapshot, debit the wallet; an optional `Idempotency-Key` header makes a retry replay the original receipt instead of the 409 | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE` |
+| POST | `/sessions/{id}/stop` | session :8082 | ADMIN | Stop, bill from the snapshot, debit the wallet, and release the connector; if release fails, returns 503 and leaves retryable cleanup pending. A retry with the same optional `Idempotency-Key` repairs cleanup and replays the original receipt | 400 `VALIDATION_ERROR`, 404 `SESSION_NOT_FOUND`, 409 `SESSION_NOT_ACTIVE`, 503 `DEPENDENCY_UNAVAILABLE` |
 | POST | `/users/{userId}/wallet/topup` | session :8082 | ADMIN | Top up a wallet: `{"amount":100.00}` → the new balance | 400 `VALIDATION_ERROR`, 404 `USER_NOT_FOUND` |
 | GET | `/sessions` | session :8082 | any role | All sessions, newest first (the panel's ops list) | — |
 | GET | `/sessions/{id}` | session :8082 | any role | Session details / receipt | 404 `SESSION_NOT_FOUND` |
@@ -143,40 +143,42 @@ cd station-service && ./mvnw verify
 cd session-service && ./mvnw verify
 ```
 
-51 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service down → 503, negative wallet balance blocks the start — and a top-up clears it), the idempotent-stop matrix (same-key replay returns the original receipt, different key → 409, key reuse across sessions → 400), two real concurrency tests — parallel stops on one session end with exactly one charge and one release, whether the loser gets a 409 (no key) or the replayed receipt (same key) — the wallet top-up rules, the seeded list reads backing the panel (`GET /stations` with connector counts, `GET /users` with wallet balances), and the Stage 2 auth matrix on both services (login works against the committed BCrypt seeds, missing/garbage tokens → 401, wrong role → 403, no user enumeration on login).
+53 tests across both services: the cost-calculation worked example plus a HALF_UP rounding proof (pure unit tests), the full start→stop lifecycle against a real Postgres, the guard paths (occupied start, double stop, unknown ids, invalid bodies, station-service transport/HTTP failures → 503, negative wallet balance blocks the start — and a top-up clears it), and the idempotent-stop matrix. The stop tests also prove that a failed connector release returns 503 after one debit, persists retryable cleanup, and a same-key retry releases exactly once and replays the receipt; the concurrency tests prove parallel stops still produce one charge and one release. The remainder covers wallet top-up rules, seeded list reads backing the panel, and the Stage 2 auth matrix on both services.
 
-There is also one cross-service end-to-end test that runs the real compose stack (both services + Postgres, no stubs) and drives login → start → stop with an `Idempotency-Key` → replay → viewer-403, asserting on the canonical numbers. It requires Docker and `jq`, and it **destroys and recreates the compose volume**:
+There is also one cross-service end-to-end test that runs the real compose stack (both services + Postgres, no stubs) and drives login → start → stop with an `Idempotency-Key` → replay → viewer-403, asserting on the canonical numbers. It requires Docker, OpenSSL and `jq`, and it **destroys and recreates the compose volume**:
 
 ```
 ./scripts/e2e.sh
 ```
 
-CI runs it as a third job on every push.
+CI runs it as a dedicated job on every push.
 
 ## Configuration
 
-Everything is configured via environment variables; compose supplies dev defaults, `.env.example` documents them.
+Everything is configured via environment variables. `.env.example` documents non-secret examples and credential placeholders; `scripts/dev-up.sh` generates private local credentials, while compose requires credentials to be supplied explicitly.
 
-| Variable | Default | Purpose |
+| Variable | Local value / requirement | Purpose |
 |---|---|---|
-| `POSTGRES_USER` | `chargesquare` | Postgres container superuser |
-| `POSTGRES_PASSWORD` | `chargesquare` | Postgres container password (change beyond local dev) |
-| `POSTGRES_DB` | `chargesquare` | Database name |
-| `DB_URL` | `jdbc:postgresql://postgres:5432/chargesquare` | JDBC URL the services connect with |
-| `DB_USER` | `chargesquare` | DB user the services connect with |
-| `DB_PASSWORD` | `chargesquare` | DB password the services connect with |
+| `POSTGRES_USER` | required; generated locally | Postgres container superuser |
+| `POSTGRES_PASSWORD` | required; generated locally | Postgres container password |
+| `POSTGRES_DB` | required; `chargesquare_local` from helper | Database name |
+| `DB_URL` | required; points to the compose Postgres service | JDBC URL the services connect with |
+| `DB_USER` | required; generated locally | DB user the services connect with |
+| `DB_PASSWORD` | required; generated locally | DB password the services connect with |
 | `STATION_SERVICE_PORT` | `8081` | Host port for station-service |
 | `SESSION_SERVICE_PORT` | `8082` | Host port for session-service |
 | `STATION_SERVICE_URL` | `http://station-service:8081` | Base URL session-service uses to call station-service |
-| `JWT_SECRET` | dev-only value in compose | Shared HS256 signing secret, same value for both services (≥ 32 bytes); services refuse to start without one |
+| `JWT_SECRET` | required; generated locally | Shared HS256 signing secret, same value for both services (≥ 32 bytes); services refuse to start without one |
 | `JWT_EXPIRY_MINUTES` | `60` | Token lifetime |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Browser origins allowed by CORS (the Vite dev panel) |
+| `TARIFF_5_PRICE_PER_KWH`, `TARIFF_5_START_FEE`, `TARIFF_5_CURRENCY` | `8.50`, `2.00`, `TRY` | Seeded tariff 5 values; Flyway reapplies changes on startup |
+| `TARIFF_6_PRICE_PER_KWH`, `TARIFF_6_START_FEE`, `TARIFF_6_CURRENCY` | `5.75`, `0.00`, `TRY` | Seeded tariff 6 values; Flyway reapplies changes on startup |
 
 ## Kubernetes & CI
 
-`k8s/` holds plain manifests: a Deployment + Service for Postgres and for each app, a ConfigMap for the non-secret config (DB URL, station URL, CORS origins, token expiry) and a placeholder Secret for the DB credentials and the JWT signing secret. They were validated with a server-side dry-run against a throwaway kind cluster; no long-lived cluster was run, which the case study explicitly allows. Probes use the split health groups — liveness at `/health/liveness`, readiness at `/health/readiness` — so a hung JVM is restarted while a pod that merely lost a dependency is only pulled out of traffic.
+`k8s/` holds plain manifests: a Deployment + Service for Postgres and for each app, plus a ConfigMap for non-secret config. No Secret manifest is committed; create `chargesquare-db` out of band before applying the workloads, for example with `kubectl create secret generic chargesquare-db --from-literal=DB_USER='<user>' --from-literal=DB_PASSWORD='<random-password>' --from-literal=JWT_SECRET='<random-secret-at-least-32-bytes>'`. The manifests were validated with a server-side dry-run against a throwaway kind cluster; no long-lived cluster was run, which the case study explicitly allows. Probes use the split health groups — liveness at `/health/liveness`, readiness at `/health/readiness` — so a hung JVM is restarted while a pod that merely lost a dependency is only pulled out of traffic.
 
-CI (GitHub Actions) runs on every push and pull request: `./mvnw verify` for both services in a matrix (Testcontainers uses the runner's Docker daemon), then builds both Docker images. Images are not pushed and nothing is deployed — deliberate, since the exercise has no registry or target environment.
+CI (GitHub Actions) runs on every push and pull request: `./mvnw verify` for both services in a matrix, `npm ci && npm run build` for the React panel, both Docker image builds, and the real compose e2e flow. Images are not pushed and nothing is deployed — deliberate, since the exercise has no registry or target environment.
 
 ## Stage 2 — Admin panel & security
 
@@ -222,5 +224,5 @@ Next, in rough order:
 
 - Splitting the wallet out of session-service; the `WalletService` interface is the prepared seam.
 - Wiring the acting user (the JWT `sub`) into the domain audit log lines (the plan is in [SECURITY.md](SECURITY.md)).
-- A reconciliation job for stuck-OCCUPIED connectors (the recovery design is in [DESIGN.md](DESIGN.md)).
+- A periodic reconciliation job for abandoned cleanup and start-path orphan connectors (the recovery design is in [DESIGN.md](DESIGN.md)).
 - Refresh tokens for the panel, and the remaining stretch ideas: a reservation concept and time-of-use tariffs.

@@ -40,6 +40,12 @@ class StationAuthIntegrationTest {
 	@DynamicPropertySource
 	static void jwtSecret(DynamicPropertyRegistry registry) {
 		registry.add("security.jwt.secret", () -> TestTokens.SECRET);
+		registry.add("TARIFF_5_PRICE_PER_KWH", () -> "8.50");
+		registry.add("TARIFF_5_START_FEE", () -> "2.00");
+		registry.add("TARIFF_5_CURRENCY", () -> "TRY");
+		registry.add("TARIFF_6_PRICE_PER_KWH", () -> "5.75");
+		registry.add("TARIFF_6_START_FEE", () -> "0.00");
+		registry.add("TARIFF_6_CURRENCY", () -> "TRY");
 	}
 
 	@Autowired

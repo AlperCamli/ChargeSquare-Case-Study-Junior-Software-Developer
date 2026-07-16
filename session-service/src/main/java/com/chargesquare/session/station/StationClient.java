@@ -3,8 +3,8 @@ package com.chargesquare.session.station;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
-import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 
 /**
  * HTTP client for station-service. Translates station's responses into this
@@ -30,7 +30,7 @@ public class StationClient {
 					.body(ConnectorSnapshot.class);
 		} catch (HttpClientErrorException.NotFound ex) {
 			throw new ConnectorNotFoundException(connectorId);
-		} catch (ResourceAccessException ex) {
+		} catch (RestClientException ex) {
 			throw new DependencyUnavailableException();
 		}
 	}
@@ -45,7 +45,7 @@ public class StationClient {
 			throw new ConnectorNotFoundException(connectorId);
 		} catch (HttpClientErrorException.Conflict ex) {
 			throw new ConnectorOccupiedException(connectorId);
-		} catch (ResourceAccessException ex) {
+		} catch (RestClientException ex) {
 			throw new DependencyUnavailableException();
 		}
 	}
@@ -58,7 +58,7 @@ public class StationClient {
 					.toBodilessEntity();
 		} catch (HttpClientErrorException.NotFound ex) {
 			throw new ConnectorNotFoundException(connectorId);
-		} catch (ResourceAccessException ex) {
+		} catch (RestClientException ex) {
 			throw new DependencyUnavailableException();
 		}
 	}

@@ -2,6 +2,8 @@
 
 Results of executing the externally provided `TEST_CASES.md` suite against this repository, recorded 2026-07-11.
 
+> **Historical-run note (2026-07-16):** this document preserves the observed 2026-07-11 black-box run. The later review fixes supersede XS-03/XS-04: a station failure during stop now commits billing once, records `connector_release_pending`, and returns 503; a later stop retry repairs the idempotent release, with a matching `Idempotency-Key` replaying the original 200 receipt. Current integration tests cover that behavior, but the original 66-case harness was not re-run for this documentation update.
+
 **Method.** Pure black-box: every check went over real HTTP against the compose stack (`docker compose up --build` from a clean volume), authenticated with the seeded `admin` JWT. Test preconditions the API cannot produce (specific wallet balances, alternate tariff prices) were set with SQL against the running Postgres container and restored afterwards. **No application source was changed.** Sub-checks that TEST_CASES.md phrases as "pick one and document it" were asserted against this repository's documented choice.
 
 **Summary: 66 test cases — 66 PASS, 0 FAIL** (after the follow-up policy change below; the original run scored 63/3).
@@ -104,8 +106,8 @@ The original run's three failures shared a single root cause: TEST_CASES.md §0 
 |---|---|---|---|
 | XS-01 | Real network call on start | station-service logs show `connector 10 occupied` — not an in-process shortcut | PASS |
 | XS-02 | Station down at start | 503 `DEPENDENCY_UNAVAILABLE`, standard body, zero sessions created | PASS |
-| XS-03 | Station down at stop | Documented behaviour: stop → 200, billed exactly once (19.00), session `COMPLETED`, wallet consistent; the release is deferred | PASS |
-| XS-04 | Consistency after recovery | No orphan charge, session/wallet intact; connector was stuck `OCCUPIED` (the documented recoverable state) and the documented recovery — one idempotent release call — restored it to `AVAILABLE` | PASS |
+| XS-03 | Station down at stop | Historical observation: stop → 200, billed exactly once (19.00), session `COMPLETED`, wallet consistent; this behavior is superseded by the 2026-07-16 note above | PASS (historical) |
+| XS-04 | Consistency after recovery | Historical observation: manual idempotent release restored the connector; automatic retryable cleanup now supersedes this behavior | PASS (historical) |
 
 ## 8. Concurrency
 
@@ -133,6 +135,6 @@ The original run's three failures shared a single root cause: TEST_CASES.md §0 
 - **ST-09** — energy input precision is capped at 3 decimal places; beyond that the API returns a clean 400 instead of silently rounding.
 - **STA-07 / SS-10 / RD-05** — unknown station/user return 404 with the standard body (the documented choice over empty-list responses).
 - **STA-11** — release is idempotent by design: releasing an AVAILABLE connector is a 200 no-op.
-- **XS-04** — after a stop with station-service down, the connector intentionally stays OCCUPIED until an operator applies the documented recovery (the idempotent release); money and session state are never inconsistent at any point.
+- **XS-04 (historical)** — the recorded run used an operator-triggered idempotent release. Since 2026-07-16, the session records pending cleanup, returns 503, and retries the release on the next stop request instead.
 
 **Run notes.** Session ids start at 100 on a fresh database, matching the file's smoke script. The RD-04 precondition ("exactly 2 sessions") was adapted because the run shares one seeded user; the assertion instead verified both states and cross-checked the API against the database. The suite itself lives outside the repository (test harness script); this document records the outcome.

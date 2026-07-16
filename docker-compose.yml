@@ -2,9 +2,9 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-chargesquare}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chargesquare}
-      POSTGRES_DB: ${POSTGRES_DB:-chargesquare}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     restart: unless-stopped
@@ -20,13 +20,17 @@ services:
       - "${STATION_SERVICE_PORT:-8081}:8081"
     environment:
       SERVER_PORT: "8081"
-      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/chargesquare}
-      DB_USER: ${DB_USER:-chargesquare}
-      DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
-      # dev-only default so `up --build` works with zero setup; same value as
-      # session-service by design (shared HS256 secret)
-      JWT_SECRET: ${JWT_SECRET:-dev-only-shared-secret-change-me-32-bytes-min}
+      DB_URL: ${DB_URL:?Set DB_URL in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      TARIFF_5_PRICE_PER_KWH: ${TARIFF_5_PRICE_PER_KWH:?Set TARIFF_5_PRICE_PER_KWH in .env}
+      TARIFF_5_START_FEE: ${TARIFF_5_START_FEE:?Set TARIFF_5_START_FEE in .env}
+      TARIFF_5_CURRENCY: ${TARIFF_5_CURRENCY:?Set TARIFF_5_CURRENCY in .env}
+      TARIFF_6_PRICE_PER_KWH: ${TARIFF_6_PRICE_PER_KWH:?Set TARIFF_6_PRICE_PER_KWH in .env}
+      TARIFF_6_START_FEE: ${TARIFF_6_START_FEE:?Set TARIFF_6_START_FEE in .env}
+      TARIFF_6_CURRENCY: ${TARIFF_6_CURRENCY:?Set TARIFF_6_CURRENCY in .env}
     restart: unless-stopped
     healthcheck:
       # curl installed in the runtime image for this probe (JRE base has none)
@@ -45,13 +49,11 @@ services:
       - "${SESSION_SERVICE_PORT:-8082}:8082"
     environment:
       SERVER_PORT: "8082"
-      DB_URL: ${DB_URL:-jdbc:postgresql://postgres:5432/chargesquare}
-      DB_USER: ${DB_USER:-chargesquare}
-      DB_PASSWORD: ${DB_PASSWORD:-chargesquare}
+      DB_URL: ${DB_URL:?Set DB_URL in .env}
+      DB_USER: ${DB_USER:?Set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       STATION_SERVICE_URL: ${STATION_SERVICE_URL:-http://station-service:8081}
-      # dev-only default so `up --build` works with zero setup; same value as
-      # station-service by design (shared HS256 secret)
-      JWT_SECRET: ${JWT_SECRET:-dev-only-shared-secret-change-me-32-bytes-min}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_EXPIRY_MINUTES: ${JWT_EXPIRY_MINUTES:-60}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
     restart: unless-stopped

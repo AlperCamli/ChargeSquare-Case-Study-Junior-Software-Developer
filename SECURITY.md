@@ -33,6 +33,8 @@ The role travels as a token claim. That keeps authorization stateless — no use
 
 session-service's occupy/release calls to station-service forward the calling admin's own bearer token (a `RestClient` interceptor copies the `Authorization` header from the current request), so every connector state change is attributable to the person who triggered it, not to an anonymous service account. The limitation: an internal action *outside* a request context — a future scheduled cleanup job, say — has no token to forward and would need a minted service identity, client-credentials style (the auth service issues a token with a service subject and the needed role). Not built, because nothing in this system currently acts outside a user request.
 
+The same choice means station-service cannot distinguish session-service forwarding an ADMIN token from that administrator calling `/connectors/{id}/occupy` or `/release` directly. The panel follows the intended flow — ADMIN → session-service → station-service — and anonymous or VIEWER calls to the internal endpoints are rejected, which matches the case study's required RBAC. In a production system, session-service would use its own service credential (for example a short-lived token with a `SESSION_SERVICE` role), and station-service would accept these two endpoints only from that identity. This extra service-authentication mechanism is intentionally documented rather than implemented here because the exercise asks to avoid unnecessary infrastructure and does not explicitly require a separate service credential.
+
 ## Token storage in the browser
 
 The panel holds the token in React state only — never `localStorage`/`sessionStorage`. Script injected through XSS cannot harvest it by scanning storage, and with no cookie there is no CSRF surface at all. The cost is that a page refresh logs you out, which we accept for an ops panel where sessions are short and logging in again is cheap. The alternative — an `httpOnly` cookie — would survive refresh and also resist XSS reads, but reintroduces CSRF and the token/double-submit machinery to counter it, for no net win at this size.
@@ -43,7 +45,7 @@ The panel validates input for usability only; the backend re-validates everythin
 
 ## Secrets management
 
-The JWT secret and DB credentials come from environment variables (12-factor): compose supplies dev-only defaults, k8s takes non-secret config from a ConfigMap and `JWT_SECRET` plus DB credentials from a Secret whose committed values are placeholders — real values are created out-of-band, never committed. Both services fail fast at startup if `JWT_SECRET` is missing or blank, rather than booting with an empty key. In a real deployment the secret would live in a secret manager (Vault or the cloud provider's) with rotation, injected at deploy time.
+The JWT secret and DB credentials come from environment variables (12-factor), with no usable credentials committed in application config, compose, or Kubernetes manifests. `scripts/dev-up.sh` generates a private gitignored `.env` for local work; Kubernetes expects an out-of-band `chargesquare-db` Secret, while its ConfigMap contains only non-secret settings. Both services fail fast when required credentials are absent (and when `JWT_SECRET` is blank); in a real deployment they would come from a rotating secret manager such as Vault or the cloud provider's service.
 
 ## Audit logging plan
 
